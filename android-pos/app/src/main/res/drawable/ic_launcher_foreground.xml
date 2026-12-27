@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer gold ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#E4C590"
+        android:strokeWidth="3.2"
+        android:pathData="M54,20a34,34 0 1,0 0,68a34,34 0 1,0 0,-68z" />
+    <!-- Inner subtle gold ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#80E4C590"
+        android:strokeWidth="1.2"
+        android:pathData="M54,25a29,29 0 1,0 0,58a29,29 0 1,0 0,-58z" />
+    <!-- Stylized B -->
+    <path
+        android:fillColor="#E4C590"
+        android:pathData="M34,40h10.5c4.2,0 6.8,2.1 6.8,5.6c0,2.4 -1.3,4.2 -3.5,5c2.8,0.7 4.4,2.8 4.4,5.7c0,4 -3,6.7 -7.7,6.7H34V40zM38.2,49.2h5.7c2,0 3.2,-1 3.2,-2.7c0,-1.8 -1.2,-2.8 -3.2,-2.8h-5.7V49.2zM38.2,59.3h6.3c2.3,0 3.6,-1.1 3.6,-3c0,-1.9 -1.3,-3.1 -3.6,-3.1h-6.3V59.3z" />
+    <!-- Stylized M -->
+    <path
+        android:fillColor="#E4C590"
+        android:pathData="M56.2,40h4.4l5.4,13.6L71.4,40h4.4v23h-4.1V48.5l-4.6,11.6h-2.3l-4.6,-11.6V63h-4V40z" />
+</vector>

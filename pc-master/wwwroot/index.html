@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>My Restaurant — Master POS &amp; Wi-Fi Sync Server</title>
+  <link rel="stylesheet" href="/css/master.css?v=18" />
+</head>
+<body>
+  <!-- Top Command Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="monogram" aria-hidden="true">POS</div>
+      <div>
+        <div class="brand-title">MY RESTAURANT <span class="master-badge">MASTER SERVER</span></div>
+        <div class="brand-sub" id="topSub">Loading…</div>
+      </div>
+    </div>
+
+    <nav class="navtabs" role="tablist" aria-label="Master POS Navigation">
+      <button class="tab active" data-tab="floor" role="tab" aria-selected="true">▦ Floor</button>
+      <button class="tab" data-tab="bill" role="tab" aria-selected="false">₹ Bill</button>
+      <button class="tab" data-tab="cabins" role="tab" aria-selected="false">◷ Cabins</button>
+      <button class="tab" data-tab="expense" role="tab" aria-selected="false">− Expense</button>
+      <button class="tab" data-tab="staff" role="tab" aria-selected="false">◫ Staff</button>
+      <button class="tab" data-tab="ledger" role="tab" aria-selected="false">▤ Ledger</button>
+      <button class="tab" data-tab="sync" role="tab" aria-selected="false">⇄ Sync &amp; Settings</button>
+    </nav>
+
+    <div class="top-actions">
+      <button class="pill pill-gold" id="refreshTopBtn" title="Refresh Dashboard &amp; Synced Data">↻ Refresh</button>
+      <button class="pill pill-info" id="syncPill" title="Open Sync Hub">⇄ 0 Phones</button>
+      <button class="pill pill-gold" id="qrTopBtn" title="Show on-screen UPI QR">QR</button>
+      <button class="pill pill-ok" id="printerPill" title="Printer settings">⎙ USB</button>
+      <button class="pill" id="staffBtn" title="Switch staff name">Staff</button>
+    </div>
+  </header>
+
+  <main id="appRoot">
+    <!-- ==================== FLOOR ==================== -->
+    <section id="tab-floor" class="panel active"></section>
+
+    <!-- ==================== BILLING (2-Column Desktop + Running / Parcels / Tokens Sub-Tabs) ==================== -->
+    <section id="tab-bill" class="panel">
+      <div class="bill-subtabs" role="tablist" aria-label="Billing Sub-Tabs">
+        <button type="button" class="bill-subtab active" data-bsub="menu">▦ Menu &amp; Bill</button>
+        <button type="button" class="bill-subtab" data-bsub="running">● Running <span id="bsubCntRun" class="bsub-cnt">0</span></button>
+        <button type="button" class="bill-subtab" data-bsub="parcels">📦 Parcels <span id="bsubCntPar" class="bsub-cnt">0</span></button>
+        <button type="button" class="bill-subtab" data-bsub="tokens">🎫 Tokens <span id="bsubCntTok" class="bsub-cnt">0</span></button>
+      </div>
+
+      <div id="billMenuPane" class="bill-grid">
+        <div class="bill-menu-col">
+          <div class="menu-filters-sticky">
+            <div class="toolbar-row">
+              <input id="menuSearch" type="search" placeholder="Search paneer, chicken, rice, chai, cold drink…" autocomplete="off" />
+              <div id="dietChips" class="chips-row wrap" style="width:auto;flex-shrink:0"></div>
+              <button id="openCustomDrinkBtn" class="btn btn-info">+ Custom Drink</button>
+            </div>
+            <div id="catChips" class="chips-row wrap cat-chips-box"></div>
+          </div>
+          <div class="menu-grid-scroll">
+            <div id="menuGrid" class="menu-grid"></div>
+          </div>
+        </div>
+
+        <aside class="bill-cart-col">
+          <div id="cartHeader" class="cart-header"></div>
+          <div id="cabinFeeRow" class="cabin-fee-row hidden"></div>
+
+          <div class="cust-row">
+            <input id="custPhone" type="tel" placeholder="Mobile (Opt)" />
+            <input id="custName" type="text" placeholder="Guest Name" />
+            <input id="custGuests" type="number" min="1" max="50" value="2" title="Pax" class="pax-input" />
+          </div>
+
+          <div id="cartLines" class="cart-lines"></div>
+
+          <div class="disc-gst-row">
+            <input id="discVal" type="number" min="0" step="1" placeholder="Disc" class="disc-input" />
+            <button id="discTypeBtn" class="btn btn-sm">₹</button>
+            <button id="gstToggleBtn" class="btn btn-sm btn-gold-soft">GST ON (5%)</button>
+          </div>
+
+          <div id="cartTotals" class="totals-box"></div>
+
+          <div class="bill-actions-grid">
+            <button id="saveOrderBtn" class="btn">Save Order</button>
+            <button id="printKotBtn" class="btn btn-outline-gold">Print KOT</button>
+            <button id="printEstBtn" class="btn">Print Bill</button>
+            <button id="previewEstBtn" class="btn">58mm Preview</button>
+            <button id="showQrBtn" class="btn btn-info">Show QR</button>
+            <button id="moveOrderBtn" class="btn">Move Table</button>
+          </div>
+          <button id="runningBillBtn" class="btn btn-running btn-block" title="Adds order directly as (Running) without printing KOT">● Add as (Running)</button>
+          <div class="small muted center" style="font-size:10.5px;margin:-4px 0 2px">Saves items as <strong>(Running)</strong> without printing KOT</div>
+          <button id="openSettleBtn" class="btn btn-gold btn-block btn-lg">SETTLE BILL</button>
+          <button id="clearOrderBtn" class="btn btn-danger-outline btn-block">✕ Cancel Order</button>
+        </aside>
+      </div>
+
+      <div id="billSubPane" class="bill-subpane hidden"></div>
+    </section>
+
+    <!-- ==================== CABIN BOOKINGS ==================== -->
+    <section id="tab-cabins" class="panel"></section>
+
+    <!-- ==================== DAILY EXPENSES ==================== -->
+    <section id="tab-expense" class="panel"></section>
+
+    <!-- ==================== STAFF ATTENDANCE & ADVANCES ==================== -->
+    <section id="tab-staff" class="panel"></section>
+
+    <!-- ==================== 10-DAY LEDGER ==================== -->
+    <section id="tab-ledger" class="panel"></section>
+
+    <!-- ==================== SYNC & SETTINGS ==================== -->
+    <section id="tab-sync" class="panel"></section>
+  </main>
+
+  <!-- Toast Stack -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- Dual Admin / User Login Screen (Full-Viewport Gate) -->
+  <dialog id="loginDialog" class="bm-dialog login-gate">
+    <div class="login-wrap">
+      <div class="login-brand">
+        <div class="monogram lg">POS</div>
+        <h2 class="serif gold" style="margin:8px 0 2px;font-size:26px">My Restaurant Master POS</h2>
+        <p class="muted small" style="margin:0">Choose how to sign in on <strong id="loginDeviceLabel">PC Master</strong></p>
+      </div>
+      <div class="login-cols">
+        <form id="userLoginForm" class="login-card">
+          <div class="role-tag role-user" id="userRoleTag">USER LOGIN · STAFF</div>
+          <h3 class="serif" style="margin:4px 0">Counter / Staff</h3>
+          <p class="small muted" style="margin:0 0 8px">Full billing, table grouping, cabin booking, expenses, KOT &amp; bill printing. Settings, menu, prices, UPI &amp; ledger edits stay locked.</p>
+          <label class="field">Your Name *<input id="userNameInput" type="text" placeholder="e.g. Rahul, Staff 1, Counter 1" required minlength="2" autocomplete="off" /></label>
+          <div id="staffOtpWrap" class="hidden" style="display:none;flex-direction:column;gap:6px">
+            <label class="field">Staff Mobile or Email<input id="staffOtpTargetInput" type="text" placeholder="+91 98XXXXXXXX or staff@example.com" autocomplete="off" /></label>
+            <label class="field">Staff OTP (6 digits) *
+              <div style="display:flex;gap:6px">
+                <input id="staffOtpInput" type="text" inputmode="numeric" maxlength="6" placeholder="123456" autocomplete="one-time-code" style="flex:1" />
+                <button type="button" class="btn btn-sm btn-info" id="staffSendOtpBtn">Send OTP</button>
+              </div>
+            </label>
+            <div id="staffOtpHint" class="small muted"></div>
+          </div>
+          <div id="userLoginErr" class="small danger hidden"></div>
+          <button type="submit" class="btn btn-info btn-block btn-lg">Enter as User</button>
+        </form>
+
+        <form id="adminLoginForm" class="login-card login-card-admin">
+          <div class="role-tag role-admin">ADMIN LOGIN · PASSWORD</div>
+          <h3 class="serif gold" style="margin:4px 0">Master Admin</h3>
+          <p class="small muted" style="margin:0 0 8px">Full control: edit menu &amp; prices, edit/cancel ledger bills, change tables/cabins, UPI ID, GST, printer, password &amp; backups.</p>
+          <label class="field">Admin Name<input id="adminNameInput" type="text" placeholder="Owner / Admin" value="Owner" autocomplete="off" /></label>
+          <label class="field">Admin Password *<input id="adminPassInput" type="password" placeholder="Enter Admin Password" required autocomplete="current-password" /></label>
+          <div id="adminOtpWrap" class="hidden" style="display:none;flex-direction:column;gap:6px">
+            <label class="field">Send Master OTP via
+              <select id="adminOtpChannel"></select>
+            </label>
+            <label class="field">OTP / Authenticator Code (6 digits) *
+              <div style="display:flex;gap:6px">
+                <input id="adminOtpInput" type="text" inputmode="numeric" maxlength="6" placeholder="123456" autocomplete="one-time-code" style="flex:1" />
+                <button type="button" class="btn btn-sm btn-info" id="adminSendOtpBtn">Send OTP</button>
+              </div>
+            </label>
+            <div id="adminOtpHint" class="small muted"></div>
+          </div>
+          <div id="defaultPassHint" class="small warn hidden">Default password: <code>admin123</code> (change in Settings)</div>
+          <div id="adminLoginErr" class="small danger hidden"></div>
+          <button type="submit" class="btn btn-gold btn-block btn-lg">Unlock Master Admin</button>
+        </form>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Admin: Menu Item & Prices Editor -->
+  <dialog id="menuEditDialog" class="bm-dialog dlg-wide">
+    <div id="menuEditBody" class="dlg-body"></div>
+  </dialog>
+
+  <!-- Admin: Add / Manage Custom Categories -->
+  <dialog id="catAddDialog" class="bm-dialog">
+    <div id="catAddBody" class="dlg-body"></div>
+  </dialog>
+
+  <!-- Printable 2-QR Table Stands Preview & Download (No about:blank Popup) -->
+  <dialog id="qrStandsDialog" class="bm-dialog" style="width:min(1020px,96vw);max-width:96vw">
+    <div class="dlg-body" style="gap:10px">
+      <div class="dlg-head">
+        <h3 class="serif gold">Printable 2-QR Table Stands</h3>
+        <button type="button" class="xbtn" data-close="qrStandsDialog">✕</button>
+      </div>
+      <div class="small muted">Step 1 joins <strong>YourGuestWiFi</strong> Wi-Fi · Step 2 opens that table/cabin's menu or the <strong>Parcel / Takeaway</strong> order page.</div>
+      <iframe id="qrStandsFrame" style="width:100%;height:62vh;border:1px solid var(--gold-border);border-radius:10px;background:#fff"></iframe>
+      <div class="dlg-foot" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+        <button type="button" class="btn btn-info" id="qrStandsDownloadBtn">⬇ Save HTML File (for Print Shop / Browser)</button>
+        <div style="display:flex;gap:8px">
+          <button type="button" class="btn" data-close="qrStandsDialog">Close</button>
+          <button type="button" class="btn btn-gold" id="qrStandsPrintBtn">🖨 Print All Stands</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Admin: Table / Cabin / Outdoor Editor -->
+  <dialog id="spaceEditDialog" class="bm-dialog">
+    <div id="spaceEditBody" class="dlg-body"></div>
+  </dialog>
+
+  <!-- Admin: Ledger Bill Editor -->
+  <dialog id="billEditDialog" class="bm-dialog dlg-wide">
+    <div id="billEditBody" class="dlg-body"></div>
+  </dialog>
+
+  <!-- Table Grouping / Seating Mode / Merge 2+ Tables Dialog -->
+  <dialog id="tableDialog" class="bm-dialog">
+    <div id="tableDialogBody" class="dlg-body"></div>
+  </dialog>
+
+  <!-- Custom Beverage Dialog -->
+  <dialog id="drinkDialog" class="bm-dialog">
+    <form id="drinkForm" class="dlg-body">
+      <div class="dlg-head"><h3 class="serif gold">Add Beverage / Custom Drink</h3><button type="button" class="xbtn" data-close="drinkDialog">✕</button></div>
+      <div id="drinkPresets" class="chips-row wrap"></div>
+      <label class="field">Drink Name *<input id="drinkName" type="text" required value="Cold Drink" /></label>
+      <div class="row-2">
+        <label class="field">Price (₹) *<input id="drinkPrice" type="number" min="1" step="0.5" required placeholder="e.g. 40" /></label>
+        <label class="field">Qty<input id="drinkQty" type="number" min="1" max="50" value="1" /></label>
+      </div>
+      <div id="drinkQuickPrices" class="chips-row wrap"></div>
+      <label class="check-row"><input id="drinkSaveMenu" type="checkbox" /> Also save to Beverages menu</label>
+      <div class="dlg-foot">
+        <button type="button" class="btn" data-close="drinkDialog">Cancel</button>
+        <button type="submit" class="btn btn-gold">Add to Bill</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Floor-Only Prepaid Token Composer -->
+  <dialog id="tokenDialog" class="bm-dialog dlg-wide">
+    <div id="tokenDialogBody" class="dlg-body"></div>
+  </dialog>
+
+  <!-- Settle Bill Dialog -->
+  <dialog id="settleDialog" class="bm-dialog">
+    <div id="settleDialogBody" class="dlg-body"></div>
+  </dialog>
+
+  <!-- Move Order Dialog -->
+  <dialog id="moveDialog" class="bm-dialog">
+    <div id="moveDialogBody" class="dlg-body"></div>
+  </dialog>
+
+  <!-- On-Screen UPI QR Modal -->
+  <dialog id="qrDialog" class="bm-dialog">
+    <div id="qrDialogBody" class="dlg-body qr-card"></div>
+  </dialog>
+
+  <!-- Receipt / KOT / Token 58mm Preview -->
+  <dialog id="previewDialog" class="bm-dialog">
+    <div class="dlg-body">
+      <div class="dlg-head"><h3 id="previewTitle" class="serif gold">58mm Preview</h3><button type="button" class="xbtn" data-close="previewDialog">✕</button></div>
+      <pre id="previewPaper" class="paper"></pre>
+      <div id="previewMsg" class="muted center small"></div>
+      <div class="dlg-foot">
+        <button type="button" class="btn" data-close="previewDialog">Close</button>
+        <button type="button" class="btn btn-info" id="previewPrintBtBtn">Print BT</button>
+        <button type="button" class="btn btn-gold" id="previewPrintBtn">Print USB</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Add Daily Expense Dialog -->
+  <dialog id="expenseDialog" class="bm-dialog">
+    <form id="expenseForm" class="dlg-body">
+      <div class="dlg-head"><h3 class="serif gold">Add Daily Expense</h3><button type="button" class="xbtn" data-close="expenseDialog">✕</button></div>
+      <div id="expCatChips" class="chips-row wrap"></div>
+      <label class="field">Item / Expense Title<input id="expTitle" type="text" placeholder="e.g. Paneer 2kg, Gas Cylinder, Water Case" /></label>
+      <div class="row-2">
+        <label class="field">Amount (₹) *<input id="expAmount" type="number" min="1" step="0.5" required /></label>
+        <label class="field">Date<input id="expDate" type="date" required /></label>
+      </div>
+      <div class="chips-row" id="expModeChips"></div>
+      <label class="field">Note / Vendor (Optional)<input id="expNote" type="text" /></label>
+      <div class="dlg-foot">
+        <button type="button" class="btn" data-close="expenseDialog">Cancel</button>
+        <button type="submit" class="btn btn-gold">Save Expense</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Add / Edit Staff Member Dialog (Admin) -->
+  <dialog id="staffEditDialog" class="bm-dialog">
+    <div id="staffEditBody" class="dlg-body"></div>
+  </dialog>
+
+  <!-- Staff Cash Advance / Expense / Bonus Dialog -->
+  <dialog id="staffCashDialog" class="bm-dialog">
+    <div id="staffCashBody" class="dlg-body"></div>
+  </dialog>
+
+  <!-- Quick Running Order Picker -->
+  <dialog id="runningPickDialog" class="bm-dialog">
+    <div id="runningPickBody" class="dlg-body"></div>
+  </dialog>
+
+  <!-- Incoming QR Order Popup Dialogue Box (Top: Name & Number, Middle: Order, Bottom: Reject / Accept) -->
+  <dialog id="qrOrderDialog" class="bm-dialog qr-order-dlg">
+    <div id="qrOrderDialogBody" class="qr-dlg-body"></div>
+  </dialog>
+
+  <script src="/js/qrcode.js"></script>
+  <script src="/js/master.js?v=37"></script>
+</body>
+</html>

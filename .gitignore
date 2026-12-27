@@ -1,0 +1,29 @@
+# Build outputs
+bin/
+obj/
+publish/
+standalone/
+dist/
+build/
+.gradle/
+.idea/
+.vs/
+*.user
+*.suo
+*.pdb
+*.exe
+*.apk
+*.aab
+*.jks
+*.keystore
+local.properties
+
+# Live restaurant database & backups (never commit!)
+data/
+**/data/db.json
+**/data/backups/
+cloudflared.exe
+
+# OS junk
+Thumbs.db
+.DS_Store

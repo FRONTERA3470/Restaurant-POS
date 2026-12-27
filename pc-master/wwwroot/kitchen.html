@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Kitchen Display System (KDS)</title>
+  <style>
+    :root { --bg:#0b0a09; --card:#171411; --gold:#e4c590; --ok:#34c38f; --warn:#f1b44c; --bad:#e05252; --txt:#f6f1e7; --muted:#aba396; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--txt); font-family:system-ui,-apple-system,sans-serif; padding:12px; }
+    header { display:flex; align-items:center; justify-content:space-between; gap:10px; border-bottom:1px solid rgba(228,197,144,.25); padding-bottom:10px; margin-bottom:12px; flex-wrap:wrap; }
+    h1 { margin:0; font-family:Georgia,serif; color:var(--gold); font-size:22px; }
+    .pill { border:1px solid rgba(228,197,144,.35); background:#1f1a15; color:var(--gold); padding:6px 12px; border-radius:999px; font-weight:700; font-size:12px; cursor:pointer; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:12px; }
+    .ticket { background:var(--card); border:2px solid var(--ok); border-radius:14px; padding:12px; display:flex; flex-direction:column; gap:8px; }
+    .ticket.amber { border-color:var(--warn); }
+    .ticket.red { border-color:var(--bad); }
+    .ticket.ready { border-style:dashed; opacity:.9; }
+    .top { display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid rgba(255,255,255,.08); padding-bottom:6px; }
+    .tok { font-size:20px; font-weight:900; color:var(--gold); }
+    .age { font-weight:800; font-size:12px; padding:3px 8px; border-radius:99px; background:rgba(52,195,143,.18); color:var(--ok); }
+    .ticket.amber .age { background:rgba(241,180,76,.18); color:var(--warn); }
+    .ticket.red .age { background:rgba(224,82,82,.2); color:var(--bad); }
+    .space { font-weight:700; font-size:14px; color:#fff; }
+    .item { display:flex; justify-content:space-between; gap:8px; font-size:14px; padding:4px 0; border-bottom:1px dashed rgba(255,255,255,.07); }
+    .item b { color:var(--gold); }
+    .sub { display:block; font-size:11.5px; color:var(--muted); }
+    .note { background:rgba(241,180,76,.1); color:#ffd994; border-radius:8px; padding:6px 8px; font-size:12px; }
+    .btns { display:flex; gap:8px; margin-top:4px; }
+    button.act { flex:1; border:0; border-radius:10px; padding:10px; font-weight:800; font-size:13px; cursor:pointer; }
+    .btn-ready { background:var(--warn); color:#1a1204; }
+    .btn-served { background:var(--ok); color:#061b12; }
+    .empty { text-align:center; color:var(--muted); padding:60px 16px; font-size:16px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1 id="rName">Kitchen Display System</h1>
+      <div id="meta" style="font-size:12px;color:var(--muted)">Loading active orders…</div>
+    </div>
+    <div style="display:flex;gap:8px">
+      <button class="pill" id="langBtn">Lang: EN</button>
+      <button class="pill" id="soundBtn">Sound: ON</button>
+    </div>
+  </header>
+  <main id="board" class="grid"></main>
+  <script>
+  (() => {
+    let lang = 'bilingual', soundOn = true, seenIds = new Set();
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const chime = () => {
+      if (!soundOn) return;
+      try {
+        const ac = new (window.AudioContext || window.webkitAudioContext)();
+        const o = ac.createOscillator(), g = ac.createGain();
+        o.frequency.value = 880; o.connect(g); g.connect(ac.destination);
+        g.gain.setValueAtTime(0.15, ac.currentTime);
+        o.start(); o.stop(ac.currentTime + 0.25);
+      } catch {}
+    };
+    const labelOf = (it) => {
+      if (lang === 'hi' && it.translatedName) return esc(it.translatedName);
+      if (lang === 'bilingual' && it.translatedName) return `${esc(it.name)} <span class="sub">${esc(it.translatedName)}</span>`;
+      return esc(it.name);
+    };
+    async function setStatus(id, status) {
+      await fetch(`/api/kitchen/orders/${encodeURIComponent(id)}/status`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status })
+      });
+      load();
+    }
+    async function load() {
+      try {
+        const r = await fetch('/api/kitchen/orders');
+        const d = await r.json();
+        document.getElementById('rName').textContent = `${d.restaurant || 'Kitchen'} — KDS`;
+        const orders = d.orders || [];
+        document.getElementById('meta').textContent = `${orders.length} active ticket(s) · Auto-refreshes every 4s`;
+        let gotNew = false;
+        for (const o of orders) { if (!seenIds.has(o.id)) { gotNew = seenIds.size > 0; seenIds.add(o.id); } }
+        if (gotNew) chime();
+        const board = document.getElementById('board');
+        if (!orders.length) { board.innerHTML = '<div class="empty" style="grid-column:1/-1">All caught up — no pending kitchen orders!</div>'; return; }
+        board.innerHTML = orders.map(o => {
+          const mins = Math.max(0, Math.floor((d.serverTimeMs - o.createdAtMs) / 60000));
+          const cls = (mins >= 20 ? 'red' : mins >= 10 ? 'amber' : '') + (o.kitchenStatus === 'ready' ? ' ready' : '');
+          return `<div class="ticket ${cls}">
+            <div class="top"><span class="tok">#${o.tokenNumber}</span><span class="age">${mins}m ago · ${esc(o.kitchenStatus.toUpperCase())}</span></div>
+            <div class="space">${esc(o.spaceName)}</div>
+            <div>${(o.items || []).map(it => `<div class="item"><span><b>${it.quantity}×</b> ${labelOf(it)}${it.variantLabel && it.variantLabel !== 'Regular' ? ` (${esc(it.variantLabel)})` : ''}${it.note ? `<span class="sub">• ${esc(it.note)}</span>` : ''}</span></div>`).join('')}</div>
+            ${o.notes ? `<div class="note">Note: ${esc(o.notes)}</div>` : ''}
+            <div class="btns">
+              ${o.kitchenStatus !== 'ready' ? `<button class="act btn-ready" onclick="window._kds('${esc(o.id)}','ready')">Mark Ready</button>` : ''}
+              <button class="act btn-served" onclick="window._kds('${esc(o.id)}','served')">Served ✓</button>
+            </div>
+          </div>`;
+        }).join('');
+      } catch {}
+    }
+    window._kds = setStatus;
+    document.getElementById('langBtn').onclick = (e) => {
+      lang = lang === 'en' ? 'hi' : lang === 'hi' ? 'bilingual' : 'en';
+      e.target.textContent = `Lang: ${lang.toUpperCase()}`;
+      load();
+    };
+    document.getElementById('soundBtn').onclick = (e) => {
+      soundOn = !soundOn; e.target.textContent = `Sound: ${soundOn ? 'ON' : 'OFF'}`;
+    };
+    load(); setInterval(load, 4000);
+  })();
+  </script>
+</body>
+</html>

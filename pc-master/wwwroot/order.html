@@ -1,0 +1,1095 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover" />
+  <meta name="theme-color" content="#090807" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>My Restaurant — Order Menu</title>
+  <style>
+    :root {
+      --bg:#0b0a09; --surface:#151311; --card:#1a1714; --hi:#252019;
+      --gold:#e4c590; --gold2:#f5deb2; --bdr:rgba(228,197,144,.24); --bdr-hi:rgba(228,197,144,.58);
+      --txt:#f6f1e7; --muted:#aba396; --ok:#34c38f; --warn:#f1b44c; --bad:#e05252;
+      --veg:#2eb85c; --egg:#e6a23c; --nonveg:#e05252; --drink:#50a5f1; --sweet:#e879a8; --other:#e4c590;
+    }
+    * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+    html, body {
+      margin:0; padding:0; background:#050504; color:var(--txt);
+      font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+      overscroll-behavior-y:contain;
+    }
+    .app {
+      width:100%; max-width:560px; min-height:100dvh; margin:0 auto;
+      background:var(--bg); position:relative;
+      padding-bottom:calc(96px + env(safe-area-inset-bottom, 0px));
+      box-shadow:0 0 0 1px rgba(228,197,144,.1);
+    }
+    button, input { font-family:inherit; touch-action:manipulation; }
+
+    /* Sticky Top Header */
+    .hdr {
+      position:sticky; top:0; z-index:25; background:rgba(9,8,7,.96);
+      backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
+      border-bottom:1px solid var(--bdr);
+      padding:calc(9px + env(safe-area-inset-top, 0px)) 12px 9px;
+    }
+    .hdr-row { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .brand { display:flex; align-items:center; gap:9px; min-width:0; }
+    .logo {
+      width:36px; height:36px; border-radius:50%; border:1.5px solid var(--gold);
+      display:grid; place-items:center; font-family:Georgia,serif; color:var(--gold);
+      font-weight:700; font-size:13px; flex-shrink:0; background:var(--card);
+    }
+    .title {
+      font-family:Georgia,serif; color:var(--gold); font-size:16px;
+      letter-spacing:.6px; margin:0; line-height:1.1; white-space:nowrap;
+      overflow:hidden; text-overflow:ellipsis;
+    }
+    .sub { font-size:11px; color:var(--muted); margin:2px 0 0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .tbl-badge {
+      background:rgba(228,197,144,.14); border:1px solid var(--gold);
+      color:var(--gold2); border-radius:999px; padding:5px 10px;
+      font-size:11px; font-weight:800; white-space:nowrap; flex-shrink:0;
+    }
+    .tbl-badge.parcel { background:rgba(52,195,143,.14); border-color:var(--ok); color:#8ff5cb; }
+
+    /* Search Input (16px prevents iOS zoom!) */
+    .search-wrap { position:relative; margin-top:8px; }
+    .search {
+      width:100%; height:42px; padding:0 36px 0 13px; border-radius:11px;
+      border:1px solid var(--bdr); background:var(--card); color:var(--txt);
+      font-size:16px; outline:none; -webkit-appearance:none;
+    }
+    .search:focus { border-color:var(--gold); }
+    .search::placeholder { color:#7f786c; font-size:14px; }
+    .search-clr {
+      position:absolute; right:4px; top:4px; width:34px; height:34px;
+      border-radius:8px; border:0; background:transparent; color:var(--muted);
+      font-size:18px; display:none; place-items:center; cursor:pointer;
+    }
+    .search-clr.show { display:grid; }
+
+    /* Diet & Category Wrapped Strips (zero horizontal clipping on phones!) */
+    .strip {
+      display:flex; flex-wrap:wrap; gap:5px;
+      padding:8px 12px 3px;
+    }
+    .strip.cats {
+      padding:6px 12px 9px;
+      border-bottom:1px solid rgba(228,197,144,.12);
+      background:var(--surface);
+    }
+    .chip {
+      border:1px solid var(--bdr); background:var(--card); color:var(--muted);
+      border-radius:999px; min-height:31px; padding:0 10px; font-size:11.5px;
+      font-weight:700; white-space:nowrap; cursor:pointer; flex-shrink:0;
+      display:inline-flex; align-items:center; gap:4px; max-width:100%;
+    }
+    .strip:not(.cats) .chip { padding:0 9px; font-size:11px; min-height:30px; }
+    html.vw-locked, body.vw-locked { overflow:hidden; height:100%; }
+    body.vw-locked .app, body.vw-locked .bar { display:none; }
+    .chip.on { background:var(--gold); color:#0e0d0c; border-color:var(--gold); }
+    .chip .cnt { opacity:.72; font-size:11px; font-weight:600; }
+    .chip.diet-veg.on { background:var(--veg); border-color:var(--veg); color:#071a0e; }
+    .chip.diet-nonveg.on { background:var(--nonveg); border-color:var(--nonveg); color:#fff; }
+    .chip.diet-egg.on { background:var(--egg); border-color:var(--egg); color:#1a1003; }
+    .chip.diet-beverage.on { background:var(--drink); border-color:var(--drink); color:#051727; }
+    .chip.diet-chinese.on { background:var(--warn); border-color:var(--warn); color:#1f1403; }
+    .chip.show-more { border-color:var(--drink); color:var(--drink); font-weight:800; }
+    .chip.show-more.on { background:rgba(80,165,241,.22); color:#bfe0ff; border-color:var(--drink); }
+    .upd-toast {
+      position:fixed; top:12px; left:50%; transform:translateX(-50%);
+      background:#1a2b22; color:#9ff5cf; border:1px solid var(--ok);
+      border-radius:999px; padding:7px 14px; font-size:12px; font-weight:800;
+      z-index:80; display:none; box-shadow:0 8px 22px rgba(0,0,0,.6);
+    }
+    .upd-toast.show { display:block; }
+
+    .banner {
+      margin:10px 12px 0; padding:10px 12px; border-radius:11px;
+      border:1px solid var(--warn); background:rgba(241,180,76,.11);
+      color:#ffd899; font-size:12.5px; line-height:1.35;
+    }
+
+    /* Menu Sections & Cards */
+    .list { padding:8px 12px 16px; display:flex; flex-direction:column; gap:9px; }
+    .cat-hdr {
+      display:flex; align-items:center; justify-content:space-between;
+      margin:10px 2px 2px; padding-bottom:5px;
+      border-bottom:1px solid rgba(228,197,144,.2);
+    }
+    .cat-hdr:first-child { margin-top:4px; }
+    .cat-title {
+      font-family:Georgia,serif; color:var(--gold); font-size:15px;
+      font-weight:700; letter-spacing:.5px;
+    }
+    .cat-cnt { font-size:11px; color:var(--muted); font-weight:700; }
+
+    .item {
+      background:var(--card); border:1px solid var(--bdr); border-radius:13px;
+      padding:11px 12px; display:flex; flex-direction:column; gap:9px;
+    }
+    .item.has-cart { border-color:var(--bdr-hi); background:var(--hi); }
+    .item.off { opacity:.48; }
+    .item-top { display:flex; justify-content:space-between; gap:8px; align-items:flex-start; }
+    .item-meta { min-width:0; flex:1; }
+    .name-row { display:flex; align-items:flex-start; gap:7px; }
+    .diet-sq {
+      width:14px; height:14px; border:1.5px solid var(--veg); border-radius:3px;
+      display:grid; place-items:center; flex-shrink:0; margin-top:3px;
+    }
+    .diet-sq::after { content:""; width:7px; height:7px; border-radius:50%; background:var(--veg); }
+    .diet-sq.egg { border-color:var(--egg); } .diet-sq.egg::after { background:var(--egg); }
+    .diet-sq.nonveg { border-color:var(--nonveg); } .diet-sq.nonveg::after { background:var(--nonveg); }
+    .diet-sq.drink { border-color:var(--drink); } .diet-sq.drink::after { background:var(--drink); }
+    .diet-sq.sweet { border-color:var(--sweet); } .diet-sq.sweet::after { background:var(--sweet); }
+    .diet-sq.other { border-color:var(--other); } .diet-sq.other::after { background:var(--other); }
+    .iname { font-size:15px; font-weight:700; line-height:1.25; }
+    .isub { font-size:10.5px; color:var(--gold); opacity:.85; font-weight:600; margin-top:2px; }
+    .idesc { font-size:11.5px; color:var(--muted); margin-top:2px; line-height:1.3; }
+    .sold-tag {
+      font-size:10px; font-weight:800; color:var(--bad); border:1px solid rgba(224,82,82,.5);
+      border-radius:5px; padding:2px 6px; white-space:nowrap; flex-shrink:0;
+    }
+
+    /* Thumb-Friendly Variant Price / Stepper Row */
+    .vars { display:grid; grid-template-columns:repeat(auto-fill, minmax(145px, 1fr)); gap:7px; }
+    .vrow {
+      min-height:42px; background:#12100e; border:1px solid var(--bdr);
+      border-radius:10px; padding:5px 6px 5px 10px; color:var(--txt);
+      display:flex; align-items:center; justify-content:space-between; gap:6px;
+    }
+    .vrow.has { border-color:var(--gold); background:rgba(228,197,144,.12); }
+    .vlbl { min-width:0; display:flex; flex-direction:column; line-height:1.15; }
+    .vname { font-size:11px; color:var(--muted); font-weight:600; }
+    .vprice { font-size:13.5px; color:var(--gold2); font-weight:800; font-variant-numeric:tabular-nums; }
+    .add-btn {
+      min-width:64px; height:32px; border-radius:8px; border:1px solid var(--gold);
+      background:rgba(228,197,144,.16); color:var(--gold2); font-size:12px;
+      font-weight:800; letter-spacing:.3px; cursor:pointer; flex-shrink:0;
+    }
+    .add-btn:active { background:var(--gold); color:#0e0d0c; }
+    .qbox {
+      display:inline-flex; align-items:center; background:var(--gold); color:#0e0d0c;
+      border-radius:8px; overflow:hidden; flex-shrink:0; height:32px;
+    }
+    .qbtn {
+      width:30px; height:32px; border:0; background:transparent; color:#0e0d0c;
+      font-weight:900; font-size:18px; display:grid; place-items:center; cursor:pointer;
+    }
+    .qbtn:active { background:rgba(0,0,0,.15); }
+    .qnum { min-width:20px; text-align:center; font-weight:900; font-size:13.5px; font-variant-numeric:tabular-nums; }
+
+    /* Sticky Mobile Bottom Cart Bar */
+    .bar {
+      position:fixed; left:50%; transform:translateX(-50%); bottom:0;
+      width:100%; max-width:560px; z-index:30;
+      background:#101d16; border-top:1.5px solid var(--ok);
+      padding:10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+      display:flex; align-items:center; justify-content:space-between; gap:10px;
+      box-shadow:0 -8px 28px rgba(0,0,0,.65);
+    }
+    .bar-cnt { font-size:11px; color:#a6e9ce; font-weight:700; text-transform:uppercase; letter-spacing:.4px; }
+    .bar-tot { font-family:Georgia,serif; font-size:21px; color:#fff; font-weight:700; line-height:1.1; }
+    .btn {
+      border:0; border-radius:11px; background:var(--gold); color:#0e0d0c;
+      font-weight:800; font-size:14.5px; min-height:44px; padding:0 18px; cursor:pointer;
+    }
+    .btn-ok { background:var(--ok); color:#061b12; }
+    .btn:disabled { opacity:.5; }
+    .btn-ghost { background:var(--card); color:var(--gold); border:1px solid var(--bdr); min-height:36px; padding:0 12px; }
+
+    /* Bottom Sheet Checkout Modal */
+    .modal-bg {
+      position:fixed; inset:0; background:rgba(0,0,0,.8); z-index:50;
+      display:none; align-items:flex-end; justify-content:center;
+    }
+    .modal-bg.open { display:flex; }
+    .sheet {
+      width:100%; max-width:560px; max-height:90dvh; overflow-y:auto;
+      background:var(--card); border-top:2px solid var(--gold);
+      border-radius:20px 20px 0 0;
+      padding:14px 15px calc(18px + env(safe-area-inset-bottom, 0px));
+      display:flex; flex-direction:column; gap:10px;
+    }
+    .sheet-grip { width:40px; height:4px; border-radius:99px; background:rgba(228,197,144,.3); margin:0 auto 2px; }
+    .row { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+    .input {
+      width:100%; height:46px; padding:0 13px; border-radius:11px;
+      border:1px solid var(--bdr); background:var(--bg); color:var(--txt); font-size:16px; outline:none;
+    }
+    .input:focus { border-color:var(--gold); }
+    .input.err { border-color:var(--bad); }
+    .input.ok { border-color:var(--ok); }
+    .input::placeholder { color:#7f786c; font-size:14px; }
+
+    /* +91 Indian Mobile Input (matching login reference) */
+    .phone-box {
+      display:flex; align-items:center; width:100%; height:48px;
+      border-radius:11px; border:1px solid var(--bdr); background:var(--bg);
+      overflow:hidden; transition:border-color .15s;
+    }
+    .phone-box:focus-within { border-color:var(--gold); }
+    .phone-box.err { border-color:var(--bad); }
+    .phone-box.ok { border-color:var(--ok); }
+    .phone-cc {
+      display:flex; align-items:center; gap:6px; padding:0 11px 0 12px;
+      height:100%; background:rgba(228,197,144,.06); color:var(--txt);
+      font-weight:700; font-size:14.5px; white-space:nowrap; flex-shrink:0;
+      border-right:1px solid var(--bdr); user-select:none;
+    }
+    .in-flag { width:21px; height:14px; border-radius:2px; overflow:hidden; flex-shrink:0; display:block; box-shadow:0 0 0 1px rgba(255,255,255,.15); }
+    .phone-inp {
+      flex:1; min-width:0; height:100%; border:0; background:transparent;
+      color:var(--txt); font-size:16px; font-weight:600; padding:0 12px;
+      outline:none; letter-spacing:.5px; font-variant-numeric:tabular-nums;
+    }
+    .phone-inp::placeholder { color:#7f786c; font-size:14px; font-weight:400; letter-spacing:0; }
+    .phone-stat { padding-right:11px; font-size:12px; font-weight:800; color:var(--muted); flex-shrink:0; }
+    .phone-stat.ok { color:var(--ok); }
+    .phone-stat.err { color:var(--bad); }
+
+    /* Full-Screen Guest Verification Wall */
+    .verify-wall {
+      position:fixed; inset:0; z-index:90; background:rgba(9,8,7,.98);
+      display:none; align-items:center; justify-content:center;
+      padding:20px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+      overflow-y:auto;
+    }
+    .verify-wall.open { display:flex; }
+    .verify-card {
+      width:100%; max-width:410px; margin:auto; background:var(--card);
+      border:1.5px solid var(--bdr-hi); border-radius:20px;
+      padding:24px 20px 20px; display:flex; flex-direction:column; gap:13px;
+      box-shadow:0 20px 60px rgba(0,0,0,.75);
+    }
+    .verify-brand { display:flex; flex-direction:column; align-items:center; text-align:center; gap:6px; margin-bottom:2px; }
+    .verify-logo {
+      width:52px; height:52px; border-radius:50%; border:2px solid var(--gold);
+      display:grid; place-items:center; font-family:Georgia,serif; color:var(--gold);
+      font-weight:700; font-size:18px; background:var(--hi);
+    }
+    .verify-title { margin:0; font-family:Georgia,serif; color:var(--gold); font-size:21px; letter-spacing:.5px; }
+    .verify-sub { margin:0; color:var(--muted); font-size:12.5px; line-height:1.35; }
+    .fld-lbl { font-size:11.5px; font-weight:700; color:var(--muted); margin-bottom:-7px; letter-spacing:.3px; }
+    .verify-err {
+      background:rgba(224,82,82,.12); border:1px solid rgba(224,82,82,.55);
+      color:#ff9e9e; border-radius:9px; padding:8px 11px; font-size:12.5px; font-weight:600;
+      display:none; line-height:1.3;
+    }
+    .verify-foot { font-size:11px; color:var(--muted); text-align:center; line-height:1.35; }
+    .guest-pill {
+      margin:8px 12px 0; padding:7px 10px 7px 12px; border-radius:10px;
+      border:1px solid rgba(52,195,143,.35); background:rgba(52,195,143,.08);
+      display:none; align-items:center; justify-content:space-between; gap:8px;
+      font-size:12px; color:#c8f7e3;
+    }
+    .guest-pill.show { display:flex; }
+    .guest-pill button {
+      border:1px solid var(--bdr); background:var(--card); color:var(--gold);
+      border-radius:7px; padding:3px 9px; font-size:11px; font-weight:700; cursor:pointer; flex-shrink:0;
+    }
+    .status-card {
+      margin:10px 12px 2px; padding:14px; border-radius:13px;
+      border:1.5px solid var(--ok); background:rgba(52,195,143,.1); text-align:center;
+    }
+    .status-card.pending { border-color:var(--warn); background:rgba(241,180,76,.1); }
+    .status-card.rejected { border-color:var(--bad); background:rgba(224,82,82,.1); }
+    .empty { text-align:center; color:var(--muted); padding:34px 18px; font-size:14px; }
+  </style>
+</head>
+<body>
+  <div id="updToast" class="upd-toast">Menu updated!</div>
+
+  <!-- Guest Verification Wall (shown before ordering on Cabin / Table / Parcel QRs) -->
+  <div class="verify-wall" id="verifyWall" role="dialog" aria-modal="true" aria-labelledby="vwTitle">
+    <div class="verify-card">
+      <div class="verify-brand">
+        <div class="verify-logo">POS</div>
+        <div class="tbl-badge" id="vwBadge">Table</div>
+        <h2 class="verify-title" id="vwTitle">Verify to Order</h2>
+        <p class="verify-sub">Enter your real name and Indian mobile number to unlock the live menu.</p>
+      </div>
+
+      <label class="fld-lbl" for="vwName">FULL NAME *</label>
+      <input class="input" id="vwName" maxlength="40" autocomplete="name" placeholder="e.g. Rahul Kumar" />
+
+      <label class="fld-lbl" for="vwPhone">MOBILE NUMBER *</label>
+      <div class="phone-box" id="vwPhoneBox">
+        <div class="phone-cc" aria-label="India country code plus 91">
+          <svg class="in-flag" viewBox="0 0 21 15" aria-hidden="true">
+            <rect width="21" height="5" fill="#FF9933"/>
+            <rect y="5" width="21" height="5" fill="#FFFFFF"/>
+            <rect y="10" width="21" height="5" fill="#138808"/>
+            <circle cx="10.5" cy="7.5" r="2" fill="none" stroke="#000080" stroke-width="0.6"/>
+            <circle cx="10.5" cy="7.5" r="0.4" fill="#000080"/>
+          </svg>
+          <span>+91</span>
+        </div>
+        <input class="phone-inp" id="vwPhone" type="tel" inputmode="numeric" maxlength="14" autocomplete="tel-national" placeholder="10-digit Mobile Number" />
+        <span class="phone-stat" id="vwPhoneStat">0/10</span>
+      </div>
+
+      <div id="vwOtpStep" style="display:none;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--bdr);border-radius:12px;background:rgba(228,197,144,.05)">
+        <label class="fld-lbl" for="vwOtpCode" style="margin-bottom:0">ENTER 6-DIGIT OTP *</label>
+        <div style="display:flex;gap:8px">
+          <input class="input" id="vwOtpCode" inputmode="numeric" maxlength="6" placeholder="123456" autocomplete="one-time-code" style="flex:1;letter-spacing:4px;font-weight:800;text-align:center" />
+          <button type="button" class="btn btn-ghost" id="vwResendOtp" style="min-height:46px;white-space:nowrap">Send OTP</button>
+        </div>
+        <div id="vwOtpHint" style="font-size:11px;color:var(--muted)"></div>
+      </div>
+
+      <div class="verify-err" id="vwErr"></div>
+      <button class="btn" id="vwSubmit" type="button" style="width:100%;min-height:48px;font-size:15px">Verify &amp; View Menu →</button>
+      <div class="verify-foot" id="vwFoot">No OTP or advance payment needed · Local Wi-Fi verification used only for your order &amp; bill.</div>
+    </div>
+  </div>
+
+  <div class="app">
+    <header class="hdr">
+      <div class="hdr-row">
+        <div class="brand">
+          <div class="logo">POS</div>
+          <div style="min-width:0">
+            <h1 class="title" id="rName">MY RESTAURANT</h1>
+            <p class="sub" id="rTag">Live Menu · Pay after dining</p>
+          </div>
+        </div>
+        <div class="tbl-badge" id="tblBadge">Menu</div>
+      </div>
+      <div class="search-wrap">
+        <input class="search" id="q" type="search" placeholder="Search paneer, chicken, rice, chai, cold drink…" enterkeyhint="search" />
+        <button class="search-clr" id="qClear" type="button" aria-label="Clear search">×</button>
+      </div>
+    </header>
+
+    <div id="guestPill" class="guest-pill">
+      <span id="guestPillTxt" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+      <button type="button" id="changeGuestBtn">Change</button>
+    </div>
+    <div id="infoBanner" class="banner" style="display:none"></div>
+    <div id="statusWrap"></div>
+    <div class="strip" id="dietStrip"></div>
+    <div class="strip cats" id="catStrip"></div>
+    <div class="list" id="menuList"><div class="empty">Loading menu…</div></div>
+  </div>
+
+  <div class="bar" id="cartBar" style="display:none">
+    <div>
+      <div class="bar-cnt" id="cartCnt">0 items</div>
+      <div class="bar-tot" id="cartTot">₹0</div>
+    </div>
+    <button class="btn btn-ok" id="openCartBtn">View Order →</button>
+  </div>
+
+  <div class="modal-bg" id="cartModal">
+    <div class="sheet">
+      <div class="sheet-grip"></div>
+      <div class="row">
+        <h3 style="margin:0;font-family:Georgia,serif;color:var(--gold);font-size:19px" id="sheetTitle">Your Order</h3>
+        <button class="btn btn-ghost" id="closeCartBtn">✕</button>
+      </div>
+      <div id="cartItems" style="display:flex;flex-direction:column;gap:8px;max-height:36dvh;overflow-y:auto"></div>
+      <div class="row" style="border-top:1px solid var(--bdr);padding-top:10px">
+        <span style="font-weight:700;color:var(--muted);font-size:13px" id="sheetTotLbl">TOTAL (pay after dining)</span>
+        <span style="font-family:Georgia,serif;font-size:22px;color:var(--gold2);font-weight:700" id="sheetTot">₹0</span>
+      </div>
+      <input class="input" id="custName" maxlength="40" required autocomplete="name" placeholder="Your Name *" />
+      <div class="phone-box" id="custPhoneBox">
+        <div class="phone-cc" aria-label="India country code plus 91">
+          <svg class="in-flag" viewBox="0 0 21 15" aria-hidden="true">
+            <rect width="21" height="5" fill="#FF9933"/>
+            <rect y="5" width="21" height="5" fill="#FFFFFF"/>
+            <rect y="10" width="21" height="5" fill="#138808"/>
+            <circle cx="10.5" cy="7.5" r="2" fill="none" stroke="#000080" stroke-width="0.6"/>
+            <circle cx="10.5" cy="7.5" r="0.4" fill="#000080"/>
+          </svg>
+          <span>+91</span>
+        </div>
+        <input class="phone-inp" id="custPhone" type="tel" inputmode="numeric" maxlength="14" required autocomplete="tel-national" placeholder="10-digit Mobile Number *" />
+        <span class="phone-stat" id="custPhoneStat">0/10</span>
+      </div>
+      <input class="input" id="ordNote" maxlength="120" placeholder="Cooking note (optional: less spicy, extra butter)" />
+      <div id="payModeWrap" style="display:none;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--bdr);border-radius:12px;background:var(--bg)">
+        <div style="font-size:11px;font-weight:800;color:var(--gold);letter-spacing:.4px">PAYMENT OPTION</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="chip on" id="pmCounterBtn" data-pm="counter">Pay at Counter</button>
+          <button type="button" class="chip" id="pmOnlineBtn" data-pm="online">Pay Online</button>
+        </div>
+        <div id="upiPayBox" style="display:none;font-size:12px;color:var(--muted);line-height:1.4">
+          <a id="upiPayLink" href="#" class="btn btn-ok" style="display:inline-flex;align-items:center;justify-content:center;width:100%;text-decoration:none;margin-bottom:6px">Open UPI App to Pay</a>
+          <input class="input" id="upiRefInput" maxlength="40" placeholder="Optional UPI Ref / UTR (after paying)" style="height:40px;font-size:14px" />
+        </div>
+      </div>
+      <div id="errBox" style="color:var(--bad);font-size:12.5px;display:none;font-weight:600"></div>
+      <button class="btn" id="placeBtn" style="width:100%;min-height:48px;font-size:15px">Send Order to Waiter</button>
+      <div style="font-size:11px;color:var(--muted);text-align:center" id="sheetFoot">No advance payment required · Staff confirms every order before cooking.</div>
+    </div>
+  </div>
+
+  <script>
+  (() => {
+    const params = new URLSearchParams(location.search);
+    const tableCode = (params.get('table') || '').trim().toUpperCase();
+    let data = null, selCat = 'ALL', selDiet = 'all', cart = {}, menuVersion = 0, uiLang = 'en';
+    let otpVerifiedLocal = false, otpCodeSent = false, selPayMode = 'counter';
+    let activeOrderId = localStorage.getItem('bm_last_qr_order_' + tableCode) || '';
+    let pollTimer = null, verTimer = null;
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const keyOf = (mid, vid) => mid + '|' + vid;
+    const fmt = (n) => '₹' + (Math.round(n * 100) % 100 === 0 ? Math.round(n) : Number(n).toFixed(2));
+    const isParcelSpace = () => data?.space?.type === 'parcel';
+
+    // ==================== NAME & +91 INDIAN MOBILE VERIFICATION ====================
+    const BAD_WORDS = new Set([
+      'test','testing','tester','demo','sample','asdf','asdfg','asdfgh','asdfghj','asdfghjkl',
+      'qwerty','qwert','qwer','zxcv','zxcvb','zxcvbn','hjkl','admin','owner','root','staff',
+      'waiter','manager','user','guest','customer','anon','anonymous','unknown','none','null',
+      'nil','nan','void','fake','dummy','spam','bot','abc','abcd','abcde','abcdef','xyz','xyzz',
+      'aaa','bbb','ccc','ddd','xxx','zzz','na','ok','okay','hi','hello','hey','bye','yes','no',
+      'me','myself','go','yo','ha','he','ab','xy','qq','xx','zz','aa','bb','cc','lol','lmao',
+      'rofl','haha','hehe','bro','dude','sir','madam','bhai','yaar','name','noname','somebody',
+      'someone','nobody','food','order','table','cabin','parcel','chicken','paneer','biryani',
+      'momos','pizza','burger','chai','tea','coffee','water','free','bill','timepass','bakwas',
+      'pagal','chutiya','madarchod','bhenchod','gandu','harami','kamina','fuck','shit','bitch',
+      'asshole','bastard','dick','sex','porn','lodu','bsdk','bc','mc'
+    ]);
+    const KEY_SEQS = [
+      'qwerty','qwer','wert','erty','rtyu','tyui','yuio','uiop',
+      'asdfg','asdf','sdfg','dfgh','fghj','ghjk','hjkl',
+      'zxcvb','zxcv','xcvb','cvbn','vbnm',
+      'poiuyt','lkjhgf','mnbvcx','abcd','dcba','efgh','wxyz','bcdfg','ghjkl'
+    ];
+    const DUMMY_PHONES = new Set([
+      '9876543210','8765432109','9123456789','7894561230','9876501234','9999900000','9000000001','9876543211'
+    ]);
+
+    function cleanPhone10(raw) {
+      let d = String(raw || '').replace(/\D/g, '');
+      if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+      else if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+      if (d.length > 10) d = d.slice(0, 10);
+      return d;
+    }
+
+    function checkGuestName(raw) {
+      const cleaned = String(raw || '').replace(/[\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (cleaned.length < 2) return { ok: false, error: 'Please enter your real name (at least 2 letters).' };
+      if (cleaned.length > 40) return { ok: false, error: 'Name must be 40 characters or fewer.' };
+      if (/[^\p{L}\p{M}\s.\-']/u.test(cleaned)) return { ok: false, error: 'Name can only contain letters (no numbers or symbols).' };
+      const lower = cleaned.toLowerCase();
+      if (['your name','my name','no name','full name','first name','last name','test user','fake name'].includes(lower))
+        return { ok: false, error: 'Please enter your actual name, not a placeholder.' };
+      if (/(\p{L})\1{2,}/u.test(lower)) return { ok: false, error: 'That doesn\'t look like a valid name. Please check spelling.' };
+      const words = cleaned.split(/[\s.\-']+/).filter(Boolean);
+      if (!words.length) return { ok: false, error: 'Please enter your real name.' };
+      for (const w of words) {
+        const wl = w.toLowerCase();
+        if (BAD_WORDS.has(wl)) return { ok: false, error: `"${w}" is not a valid name. Please enter your real name.` };
+        if (/^[a-z]+$/.test(wl)) {
+          if (KEY_SEQS.some(s => wl.includes(s))) return { ok: false, error: 'That doesn\'t look like a real name. Please enter your real name.' };
+          const uniq = new Set(wl).size;
+          if (wl.length >= 3 && uniq === 1) return { ok: false, error: 'That doesn\'t look like a real name. Please enter your real name.' };
+          if (wl.length >= 6 && uniq <= 2) return { ok: false, error: 'That doesn\'t look like a real name. Please enter your real name.' };
+          if (wl.length >= 4 && !/[aeiouy]/.test(wl)) return { ok: false, error: 'That doesn\'t look like a valid name. Please check spelling.' };
+          if (/[^aeiouy]{5,}/.test(wl)) return { ok: false, error: 'That doesn\'t look like a valid name. Please check spelling.' };
+        }
+      }
+      return { ok: true, value: cleaned };
+    }
+
+    function checkIndianPhone(raw) {
+      const d = cleanPhone10(raw);
+      if (d.length !== 10) return { ok: false, digits: d, error: 'Enter a valid 10-digit mobile number after +91.' };
+      if (!/^[6-9]/.test(d)) return { ok: false, digits: d, error: 'Indian mobile numbers must start with 6, 7, 8, or 9.' };
+      if (DUMMY_PHONES.has(d)) return { ok: false, digits: d, error: 'Please enter your real mobile number (test numbers are blocked).' };
+      if (new Set(d).size <= 2) return { ok: false, digits: d, error: 'Please enter a valid mobile number (repeated digits blocked).' };
+      if (/(\d)\1{5,}/.test(d)) return { ok: false, digits: d, error: 'Please enter a valid mobile number (repeated digits blocked).' };
+      let asc = 1, desc = 1;
+      for (let i = 1; i < d.length; i++) {
+        const step = (d.charCodeAt(i) - d.charCodeAt(i - 1) + 10) % 10;
+        asc = step === 1 ? asc + 1 : 1;
+        desc = step === 9 ? desc + 1 : 1;
+        if (asc >= 7 || desc >= 7) return { ok: false, digits: d, error: 'Please enter a valid mobile number (sequential digits blocked).' };
+      }
+      return { ok: true, digits: d, formatted: '+91 ' + d };
+    }
+
+    function bindPhoneWidget(inpId, boxId, statId) {
+      const inp = $(inpId), box = $(boxId), stat = $(statId);
+      const sync = () => {
+        const raw = inp.value;
+        let d = raw.replace(/\D/g, '');
+        if (d.length >= 12 && d.startsWith('91')) d = d.slice(2);
+        else if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+        d = d.slice(0, 10);
+        if (inp.value !== d) inp.value = d;
+        box.classList.remove('ok', 'err');
+        stat.classList.remove('ok', 'err');
+        if (!d.length) { stat.textContent = '0/10'; return; }
+        if (d.length < 10) {
+          stat.textContent = `${d.length}/10`;
+          if (!/^[6-9]/.test(d)) { box.classList.add('err'); stat.classList.add('err'); }
+          return;
+        }
+        const chk = checkIndianPhone(d);
+        if (chk.ok) { box.classList.add('ok'); stat.classList.add('ok'); stat.textContent = '✓'; }
+        else { box.classList.add('err'); stat.classList.add('err'); stat.textContent = '!'; }
+      };
+      inp.addEventListener('input', sync);
+      return sync;
+    }
+    const syncVwPhone = bindPhoneWidget('vwPhone', 'vwPhoneBox', 'vwPhoneStat');
+    const syncCustPhone = bindPhoneWidget('custPhone', 'custPhoneBox', 'custPhoneStat');
+
+    function updateGuestPill() {
+      const nm = localStorage.getItem('bm_qr_name') || '';
+      const ph = localStorage.getItem('bm_qr_phone10') || '';
+      const show = Boolean(nm && ph);
+      $('guestPill').classList.toggle('show', show);
+      if (show) $('guestPillTxt').textContent = `👤 ${nm} · +91 ${ph}`;
+    }
+
+    function openVerifyWall() {
+      $('vwErr').style.display = 'none';
+      const parcel = isParcelSpace();
+      const b = $('vwBadge');
+      b.textContent = data?.space ? (parcel ? 'Parcel / Takeaway' : data.space.name) : 'Live Menu';
+      b.classList.toggle('parcel', parcel);
+      $('vwName').value = localStorage.getItem('bm_qr_name') || '';
+      $('vwPhone').value = cleanPhone10(localStorage.getItem('bm_qr_phone10') || localStorage.getItem('bm_qr_phone') || '');
+      syncVwPhone();
+      $('verifyWall').classList.add('open');
+      document.documentElement.classList.add('vw-locked');
+      document.body.classList.add('vw-locked');
+      setTimeout(() => ($('vwName').value ? $('vwPhone') : $('vwName')).focus(), 80);
+    }
+
+    function showUpdToast(msg) {
+      const t = $('updToast'); if (!t) return;
+      t.textContent = msg; t.classList.add('show');
+      setTimeout(() => t.classList.remove('show'), 2800);
+    }
+
+    async function load(isRefresh = false) {
+      const r = await fetch('/api/public/menu?table=' + encodeURIComponent(tableCode));
+      data = await r.json();
+      menuVersion = Number(data.menuVersion || 0);
+      if (!isRefresh && data.restaurant?.language) uiLang = data.restaurant.language;
+      const parcel = isParcelSpace();
+      $('rName').textContent = (data.restaurant?.name || 'MY RESTAURANT').toUpperCase();
+      const otpReq = Boolean(data.otp?.required);
+      const pgOn = Boolean(data.payment?.enabled);
+      const pgPre = Boolean(data.payment?.requirePrepay);
+      $('rTag').textContent = data.orderAllowed
+        ? (pgPre ? `Live Menu · Pay online (${(data.payment.provider || 'online').toUpperCase()})`
+          : (parcel ? 'Takeaway / Parcel · Pay at counter' : 'Live Menu · Pay after dining'))
+        : (data.restaurant?.tagline || 'Menu');
+      const badge = $('tblBadge');
+      badge.textContent = data.space ? (parcel ? 'Parcel' : data.space.name) : 'Menu';
+      badge.classList.toggle('parcel', parcel);
+      $('vwFoot').textContent = otpReq
+        ? (data.otp.provider === 'totp' ? 'Enter your 6-digit Authenticator code to unlock the menu.' : 'OTP verification is required before placing an order.')
+        : 'Verification used only for your order & bill.';
+      if (otpReq) {
+        $('vwOtpStep').style.display = 'flex';
+        $('vwResendOtp').style.display = data.otp.provider === 'totp' ? 'none' : '';
+      } else {
+        $('vwOtpStep').style.display = 'none';
+      }
+      if (pgOn) {
+        $('payModeWrap').style.display = 'flex';
+        const provLbl = (data.payment.provider || 'online').toUpperCase();
+        $('pmOnlineBtn').textContent = provLbl === 'UPI' ? 'Pay via UPI Now' : `Pay Online (${provLbl})`;
+        $('pmCounterBtn').style.display = pgPre ? 'none' : '';
+        if (pgPre) selPayMode = 'online';
+        syncPayModeUi();
+      } else {
+        $('payModeWrap').style.display = 'none';
+        selPayMode = 'counter';
+      }
+      updatePlaceBtnLabel();
+      $('sheetFoot').textContent = pgPre
+        ? 'Secure online payment required before sending order to kitchen.'
+        : (parcel ? 'Pay & collect at counter when ready.' : 'Staff confirms every order before cooking.');
+      if (!data.orderAllowed && data.reason) {
+        $('infoBanner').textContent = data.reason;
+        $('infoBanner').style.display = 'block';
+      }
+      renderDiets(); renderCats(); renderMenu(); updateBar();
+      if ($('cartModal').classList.contains('open')) renderCartSheet();
+      if (!isRefresh) {
+        updateGuestPill();
+        const savedName = localStorage.getItem('bm_qr_name') || '';
+        const savedPh10 = cleanPhone10(localStorage.getItem('bm_qr_phone10') || localStorage.getItem('bm_qr_phone') || '');
+        const nOk = checkGuestName(savedName).ok;
+        const pOk = checkIndianPhone(savedPh10).ok;
+        if (!nOk || !pOk || (otpReq && !otpVerifiedLocal)) openVerifyWall();
+        if (activeOrderId) startPolling();
+        if (!verTimer) verTimer = setInterval(checkMenuVersion, 10000);
+      } else {
+        showUpdToast('Menu updated!');
+      }
+    }
+
+    async function checkMenuVersion() {
+      try {
+        const r = await fetch('/api/public/menu-version');
+        if (!r.ok) return;
+        const j = await r.json();
+        const v = Number(j.menuVersion || 0);
+        if (v > menuVersion) await load(true);
+      } catch {}
+    }
+
+    function isBevItem(m) {
+      const cat = (data?.categories || []).find(c => c.id === m.categoryId);
+      return m.categoryId === 'cat-beverages' || m.diet === 'drink' ||
+        String(cat?.group || '').toLowerCase().includes('beverage');
+    }
+
+    function isChineseItem(m) {
+      const sub = String(m.subCategory || '').toLowerCase();
+      const nm = String(m.name || '').toLowerCase();
+      return sub === 'chinese' || sub === 'chowmin' || sub === 'combos' ||
+        nm.includes('chowmin') || nm.includes('noodle') || nm.includes('combo') ||
+        nm.includes('munchurian') || nm.includes('manchurian') || nm.includes('chilli');
+    }
+
+    function dietFilteredItems() {
+      return (data?.menuItems || []).filter(m => {
+        if (selDiet === 'all') return true;
+        if (selDiet === 'beverage') return isBevItem(m);
+        if (selDiet === 'chinese') return isChineseItem(m);
+        return (m.diet || 'veg') === selDiet;
+      });
+    }
+
+    function renderDiets() {
+      const opts = [['all', 'All'], ['veg', 'Veg'], ['nonveg', 'Non-Veg'], ['egg', 'Egg'], ['beverage', 'Beverage'], ['chinese', 'Chinese']];
+      $('dietStrip').innerHTML = opts.map(([k, l]) =>
+        `<button class="chip diet-${k} ${selDiet === k ? 'on' : ''}" data-diet="${k}">${l}</button>`
+      ).join('');
+      $('dietStrip').querySelectorAll('[data-diet]').forEach(b => b.onclick = () => {
+        selDiet = b.dataset.diet;
+        renderDiets(); renderCats(); renderMenu();
+      });
+    }
+
+    function renderCats() {
+      const pool = dietFilteredItems();
+      const cntOf = (cid) => pool.filter(m => m.categoryId === cid).length;
+      const visibleCats = (data.categories || []).filter(c => cntOf(c.id) > 0);
+      if (selCat !== 'ALL' && selCat !== 'SHOW_MORE' && !visibleCats.some(c => c.id === selCat)) selCat = 'ALL';
+      const html = [`<button class="chip ${selCat==='ALL'?'on':''}" data-c="ALL">All <span class="cnt">${pool.length}</span></button>`]
+        .concat(visibleCats.map(c => `<button class="chip ${selCat===c.id?'on':''}" data-c="${esc(c.id)}">${esc(c.name)} <span class="cnt">${cntOf(c.id)}</span></button>`))
+        .concat([`<button class="chip show-more ${selCat==='SHOW_MORE'?'on':''}" data-c="SHOW_MORE">Show More <span class="cnt">${pool.length}</span></button>`])
+        .join('');
+      $('catStrip').innerHTML = html;
+      $('catStrip').querySelectorAll('[data-c]').forEach(b => b.onclick = () => {
+        selCat = b.dataset.c;
+        renderCats(); renderMenu();
+        b.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      });
+    }
+
+    function cartSummary() {
+      let cnt = 0, tot = 0, rows = [];
+      for (const k in cart) {
+        const q = cart[k]; if (q <= 0) continue;
+        const [mid, vid] = k.split('|');
+        const m = (data.menuItems || []).find(x => x.id === mid);
+        const v = m?.variants?.find(x => x.id === vid);
+        if (!m || !v) continue;
+        cnt += q; tot += v.price * q;
+        rows.push({ k, m, v, q });
+      }
+      return { cnt, tot, rows };
+    }
+
+    function updateBar() {
+      const { cnt, tot } = cartSummary();
+      $('cartBar').style.display = (data?.orderAllowed && cnt > 0) ? 'flex' : 'none';
+      $('cartCnt').textContent = cnt + (cnt === 1 ? ' item added' : ' items added');
+      $('cartTot').textContent = fmt(tot);
+      $('sheetTot').textContent = fmt(tot);
+    }
+
+    function adj(mid, vid, delta) {
+      if (!data?.orderAllowed) return;
+      const k = keyOf(mid, vid);
+      const next = Math.max(0, Math.min(25, (cart[k] || 0) + delta));
+      if (next === 0) delete cart[k]; else cart[k] = next;
+      updateBar(); renderMenu();
+      if ($('cartModal').classList.contains('open')) renderCartSheet();
+    }
+
+    function itemCardHtml(m) {
+      const hasAny = (m.variants || []).some(v => (cart[keyOf(m.id, v.id)] || 0) > 0);
+      return `<div class="item ${hasAny ? 'has-cart' : ''} ${m.available ? '' : 'off'}">
+        <div class="item-top">
+          <div class="item-meta">
+            <div class="name-row">
+              <span class="diet-sq ${esc(m.diet || 'veg')}"></span>
+              <div>
+                <div class="iname">${esc(uiLang === 'hi' && m.translatedName ? m.translatedName : m.name)}${uiLang === 'bilingual' && m.translatedName ? ` <span style="font-size:12px;color:var(--muted);font-weight:500">(${esc(m.translatedName)})</span>` : ''}</div>
+                ${m.subCategory ? `<div class="isub">${esc(m.subCategory)}</div>` : ''}
+              </div>
+            </div>
+            ${m.description ? `<div class="idesc">${esc(m.description)}</div>` : ''}
+          </div>
+          ${!m.available ? `<span class="sold-tag">SOLD OUT</span>` : ''}
+        </div>
+        <div class="vars">${(m.variants || []).map(v => {
+          const qty = cart[keyOf(m.id, v.id)] || 0;
+          const vLabel = v.label && v.label !== 'Regular' ? v.label : '';
+          if (!m.available || !data.orderAllowed) {
+            return `<div class="vrow"><div class="vlbl">${vLabel ? `<span class="vname">${esc(vLabel)}</span>` : ''}<span class="vprice">${fmt(v.price)}</span></div></div>`;
+          }
+          if (qty > 0) {
+            return `<div class="vrow has">
+              <div class="vlbl">${vLabel ? `<span class="vname">${esc(vLabel)}</span>` : ''}<span class="vprice">${fmt(v.price)}</span></div>
+              <span class="qbox">
+                <button class="qbtn" type="button" data-d="-1" data-m="${esc(m.id)}" data-v="${esc(v.id)}">−</button>
+                <span class="qnum">${qty}</span>
+                <button class="qbtn" type="button" data-d="1" data-m="${esc(m.id)}" data-v="${esc(v.id)}">+</button>
+              </span>
+            </div>`;
+          }
+          return `<div class="vrow">
+            <div class="vlbl">${vLabel ? `<span class="vname">${esc(vLabel)}</span>` : ''}<span class="vprice">${fmt(v.price)}</span></div>
+            <button class="add-btn" type="button" data-d="1" data-m="${esc(m.id)}" data-v="${esc(v.id)}">+ ADD</button>
+          </div>`;
+        }).join('')}</div>
+      </div>`;
+    }
+
+    function renderMenu() {
+      const q = ($('q').value || '').trim().toLowerCase();
+      $('qClear').classList.toggle('show', q.length > 0);
+      const pool = dietFilteredItems().filter(m => {
+        if (selCat !== 'ALL' && selCat !== 'SHOW_MORE' && m.categoryId !== selCat) return false;
+        if (q && !(m.name + ' ' + (m.description || '') + ' ' + (m.subCategory || '')).toLowerCase().includes(q)) return false;
+        return true;
+      });
+      if (!pool.length) {
+        $('menuList').innerHTML = `<div class="empty">No matching dishes found.</div>`;
+        return;
+      }
+
+      if ((selCat === 'ALL' || selCat === 'SHOW_MORE') && !q) {
+        // Group neatly by category so phones can browse the full menu effortlessly!
+        const sections = [];
+        for (const c of (data.categories || [])) {
+          const cItems = pool.filter(m => m.categoryId === c.id);
+          if (!cItems.length) continue;
+          sections.push(`<div class="cat-hdr"><span class="cat-title">${esc(c.name)}</span><span class="cat-cnt">${cItems.length} item${cItems.length === 1 ? '' : 's'}</span></div>` +
+            cItems.map(itemCardHtml).join(''));
+        }
+        const knownIds = new Set((data.categories || []).map(c => c.id));
+        const orphans = pool.filter(m => !knownIds.has(m.categoryId));
+        if (orphans.length) {
+          sections.push(`<div class="cat-hdr"><span class="cat-title">More Items</span><span class="cat-cnt">${orphans.length}</span></div>` +
+            orphans.map(itemCardHtml).join(''));
+        }
+        $('menuList').innerHTML = sections.join('');
+      } else {
+        $('menuList').innerHTML = pool.map(itemCardHtml).join('');
+      }
+
+      $('menuList').querySelectorAll('[data-d]').forEach(el => {
+        el.onclick = () => adj(el.dataset.m, el.dataset.v, Number(el.dataset.d));
+      });
+    }
+
+    function renderCartSheet() {
+      const { rows } = cartSummary();
+      const parcel = isParcelSpace();
+      $('sheetTitle').textContent = (parcel ? 'Parcel / Takeaway' : (data.space?.name || 'Table')) + ' — Your Order';
+      $('sheetTotLbl').textContent = parcel ? 'TOTAL (pay at counter)' : 'TOTAL (pay after dining)';
+      $('cartItems').innerHTML = rows.length ? rows.map(r => `
+        <div class="row" style="background:var(--bg);border:1px solid var(--bdr);border-radius:11px;padding:9px 10px">
+          <div style="flex:1;min-width:0">
+            <div style="font-weight:700;font-size:13.5px">${esc(r.m.name)}</div>
+            <div style="font-size:11.5px;color:var(--muted)">${esc(r.v.label)} · ${fmt(r.v.price)}</div>
+          </div>
+          <span class="qbox">
+            <button class="qbtn" type="button" data-cd="-1" data-m="${esc(r.m.id)}" data-v="${esc(r.v.id)}">−</button>
+            <span class="qnum">${r.q}</span>
+            <button class="qbtn" type="button" data-cd="1" data-m="${esc(r.m.id)}" data-v="${esc(r.v.id)}">+</button>
+          </span>
+          <strong style="color:var(--gold2);min-width:54px;text-align:right;font-variant-numeric:tabular-nums">${fmt(r.v.price * r.q)}</strong>
+        </div>
+      `).join('') : `<div class="empty" style="padding:14px">Your cart is empty.</div>`;
+      $('cartItems').querySelectorAll('[data-cd]').forEach(b => b.onclick = () => adj(b.dataset.m, b.dataset.v, Number(b.dataset.cd)));
+    }
+
+    function renderStatus(s) {
+      if (!s) { $('statusWrap').innerHTML = ''; return; }
+      const cls = s.status === 'accepted' ? '' : s.status === 'rejected' ? 'rejected' : 'pending';
+      const title = s.status === 'accepted' ? '✓ Order Accepted — Preparing!'
+        : s.status === 'rejected' ? '✕ Order Rejected — Please ask our staff'
+        : '⏳ Waiting for Staff Confirmation…';
+      const extra = s.status === 'accepted' && s.runningTotal > 0
+        ? `<div style="margin-top:6px;font-weight:800;color:var(--gold2)">Current Table Bill: ${fmt(s.runningTotal)}</div>` : '';
+      $('statusWrap').innerHTML = `<div class="status-card ${cls}">
+        <div style="font-weight:800;font-size:15px">${title}</div>
+        <div style="font-size:12px;color:var(--muted);margin-top:3px">${esc(s.spaceName)} · This order ${fmt(s.estimatedTotal)}</div>
+        ${extra}
+      </div>`;
+    }
+
+    async function pollStatus() {
+      if (!activeOrderId) return;
+      try {
+        const r = await fetch('/api/public/order-status/' + encodeURIComponent(activeOrderId));
+        if (!r.ok) { clearInterval(pollTimer); pollTimer = null; return; }
+        const s = await r.json();
+        renderStatus(s);
+      } catch {}
+    }
+
+    function startPolling() {
+      if (pollTimer) clearInterval(pollTimer);
+      pollStatus();
+      pollTimer = setInterval(pollStatus, 5000);
+    }
+
+    function updatePlaceBtnLabel() {
+      const parcel = isParcelSpace();
+      if (selPayMode === 'online' && data?.payment?.enabled) {
+        const prov = (data.payment.provider || 'online').toUpperCase();
+        $('placeBtn').textContent = prov === 'UPI' ? 'Submit Paid UPI Order' : `Pay & Place Order (${prov})`;
+      } else {
+        $('placeBtn').textContent = parcel ? 'Place Parcel Order' : 'Send Order to Waiter';
+      }
+    }
+
+    function syncPayModeUi() {
+      $('pmCounterBtn').classList.toggle('on', selPayMode === 'counter');
+      $('pmOnlineBtn').classList.toggle('on', selPayMode === 'online');
+      const showUpi = selPayMode === 'online' && data?.payment?.provider === 'upi';
+      $('upiPayBox').style.display = showUpi ? 'block' : 'none';
+      if (showUpi && data?.payment?.upiId) {
+        const { tot } = cartSummary();
+        const upiHref = `upi://pay?pa=${encodeURIComponent(data.payment.upiId)}&pn=${encodeURIComponent(data.payment.upiPayeeName || data.restaurant?.name || 'Restaurant')}&am=${tot.toFixed(2)}&cu=INR`;
+        $('upiPayLink').href = upiHref;
+      }
+      updatePlaceBtnLabel();
+    }
+
+    $('pmCounterBtn').onclick = () => { selPayMode = 'counter'; syncPayModeUi(); };
+    $('pmOnlineBtn').onclick = () => { selPayMode = 'online'; syncPayModeUi(); };
+
+    async function loadRazorpaySdk() {
+      if (window.Razorpay) return true;
+      return new Promise((resolve) => {
+        const s = document.createElement('script');
+        s.src = 'https://checkout.razorpay.com/v1/checkout.js';
+        s.onload = () => resolve(true);
+        s.onerror = () => resolve(false);
+        document.head.appendChild(s);
+      });
+    }
+
+    $('q').oninput = renderMenu;
+    $('qClear').onclick = () => { $('q').value = ''; renderMenu(); $('q').focus(); };
+    $('changeGuestBtn').onclick = openVerifyWall;
+
+    $('vwResendOtp').onclick = async () => {
+      const err = $('vwErr'); err.style.display = 'none';
+      const pChk = checkIndianPhone($('vwPhone').value);
+      if (!pChk.ok) { err.textContent = pChk.error; err.style.display = 'block'; $('vwPhone').focus(); return; }
+      $('vwResendOtp').disabled = true;
+      try {
+        const r = await fetch('/api/public/otp/send', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ target: pChk.formatted, purpose: 'public' })
+        });
+        const j = await r.json();
+        $('vwOtpHint').textContent = j.message || (r.ok ? 'OTP sent!' : 'Failed to send OTP.');
+        if (r.ok) otpCodeSent = true;
+      } catch {
+        $('vwOtpHint').textContent = 'Could not send OTP right now.';
+      } finally {
+        setTimeout(() => { $('vwResendOtp').disabled = false; }, 3000);
+      }
+    };
+
+    $('vwSubmit').onclick = async () => {
+      const err = $('vwErr'); err.style.display = 'none';
+      const nChk = checkGuestName($('vwName').value);
+      if (!nChk.ok) {
+        err.textContent = nChk.error; err.style.display = 'block';
+        $('vwName').classList.add('err'); $('vwName').focus(); return;
+      }
+      $('vwName').classList.remove('err'); $('vwName').classList.add('ok');
+      const pChk = checkIndianPhone($('vwPhone').value);
+      if (!pChk.ok) {
+        err.textContent = pChk.error; err.style.display = 'block';
+        $('vwPhone').focus(); return;
+      }
+      $('vwSubmit').disabled = true;
+      try {
+        const r = await fetch('/api/public/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ customerName: nChk.value, customerPhone: pChk.formatted })
+        });
+        const j = await r.json();
+        if (!r.ok || !j.ok) {
+          err.textContent = j.error || 'Please check your name and mobile number.';
+          err.style.display = 'block';
+          if (j.field === 'name') $('vwName').focus(); else $('vwPhone').focus();
+          return;
+        }
+        if (data?.otp?.required) {
+          const code = ($('vwOtpCode').value || '').trim();
+          if (code.length !== 6) {
+            if (!otpCodeSent && data.otp.provider !== 'totp') $('vwResendOtp').click();
+            err.textContent = 'Enter the 6-digit OTP code to continue.';
+            err.style.display = 'block'; $('vwOtpCode').focus(); return;
+          }
+          const vr = await fetch('/api/public/otp/verify', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ target: pChk.formatted, code, purpose: 'public' })
+          });
+          const vj = await vr.json();
+          if (!vr.ok || !vj.ok) {
+            err.textContent = vj.error || 'Incorrect OTP code.';
+            err.style.display = 'block'; $('vwOtpCode').focus(); return;
+          }
+          otpVerifiedLocal = true;
+        }
+        localStorage.setItem('bm_qr_name', j.customerName);
+        localStorage.setItem('bm_qr_phone10', j.phoneDigits);
+        localStorage.setItem('bm_qr_phone', j.customerPhone);
+        $('custName').value = j.customerName;
+        $('custPhone').value = j.phoneDigits;
+        syncCustPhone();
+        updateGuestPill();
+        $('verifyWall').classList.remove('open');
+        document.documentElement.classList.remove('vw-locked');
+        document.body.classList.remove('vw-locked');
+      } catch {
+        err.textContent = 'Could not reach server. Please retry.';
+        err.style.display = 'block';
+      } finally {
+        $('vwSubmit').disabled = false;
+      }
+    };
+    ['vwName','vwPhone'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $('vwSubmit').click(); }));
+
+    $('openCartBtn').onclick = () => {
+      $('errBox').style.display = 'none';
+      if (!$('custName').value) $('custName').value = localStorage.getItem('bm_qr_name') || '';
+      if (!$('custPhone').value) $('custPhone').value = cleanPhone10(localStorage.getItem('bm_qr_phone10') || localStorage.getItem('bm_qr_phone') || '');
+      syncCustPhone();
+      renderCartSheet();
+      if (data?.payment?.enabled) syncPayModeUi();
+      $('cartModal').classList.add('open');
+    };
+    $('closeCartBtn').onclick = () => $('cartModal').classList.remove('open');
+    $('cartModal').onclick = (e) => { if (e.target === $('cartModal')) $('cartModal').classList.remove('open'); };
+
+    $('placeBtn').onclick = async () => {
+      const { rows } = cartSummary();
+      if (!rows.length) return;
+      const nChk = checkGuestName($('custName').value);
+      if (!nChk.ok) {
+        $('errBox').textContent = nChk.error;
+        $('errBox').style.display = 'block';
+        $('custName').focus();
+        return;
+      }
+      const pChk = checkIndianPhone($('custPhone').value);
+      if (!pChk.ok) {
+        $('errBox').textContent = pChk.error;
+        $('errBox').style.display = 'block';
+        $('custPhone').focus();
+        return;
+      }
+      const cName = nChk.value;
+      const cPhone = pChk.formatted;
+      const itemsPayload = rows.map(x => ({ menuItemId: x.m.id, variantId: x.v.id, quantity: x.q }));
+      $('placeBtn').disabled = true; $('errBox').style.display = 'none';
+      try {
+        let payOrderId = null, payId = null, paySig = null;
+        if (selPayMode === 'online' && data?.payment?.enabled) {
+          if (data.payment.provider === 'razorpay') {
+            const okSdk = await loadRazorpaySdk();
+            if (!okSdk) throw new Error('Could not load Razorpay checkout. Check internet connection.');
+            const cr = await fetch('/api/public/payment/create-order', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ spaceId: data.space.id, customerPhone: cPhone, items: itemsPayload })
+            });
+            const cj = await cr.json();
+            if (!cr.ok || !cj.ok) throw new Error(cj.error || 'Could not start Razorpay payment.');
+            const rzRes = await new Promise((resolve, reject) => {
+              const rzp = new window.Razorpay({
+                key: cj.keyId, amount: cj.amountPaise, currency: cj.currency || 'INR',
+                name: cj.restaurantName || data.restaurant?.name || 'Restaurant',
+                description: `${data.space.name} Order`,
+                order_id: cj.providerOrderId,
+                prefill: { name: cName, contact: cPhone },
+                handler: (resp) => resolve(resp),
+                modal: { ondismiss: () => reject(new Error('Payment cancelled.')) }
+              });
+              rzp.open();
+            });
+            payOrderId = rzRes.razorpay_order_id;
+            payId = rzRes.razorpay_payment_id;
+            paySig = rzRes.razorpay_signature;
+          } else if (data.payment.provider === 'upi') {
+            payId = ($('upiRefInput')?.value || '').trim() || null;
+          }
+        }
+        const r = await fetch('/api/public/order', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            spaceId: data.space.id,
+            customerName: cName,
+            customerPhone: cPhone,
+            note: $('ordNote').value.trim(),
+            items: itemsPayload,
+            paymentOrderId: payOrderId,
+            paymentId: payId,
+            paymentSignature: paySig,
+            paymentMethod: selPayMode
+          })
+        });
+        const j = await r.json();
+        if (!r.ok) {
+          if (j.otpRequired) { otpVerifiedLocal = false; openVerifyWall(); }
+          throw new Error(j.error || 'Could not send order.');
+        }
+        localStorage.setItem('bm_qr_name', cName);
+        localStorage.setItem('bm_qr_phone10', pChk.digits);
+        localStorage.setItem('bm_qr_phone', cPhone);
+        updateGuestPill();
+        cart = {}; $('ordNote').value = '';
+        activeOrderId = j.orderId;
+        localStorage.setItem('bm_last_qr_order_' + tableCode, activeOrderId);
+        $('cartModal').classList.remove('open');
+        updateBar(); renderMenu(); startPolling();
+        scrollTo({ top: 0, behavior: 'smooth' });
+      } catch (e) {
+        $('errBox').textContent = e.message;
+        $('errBox').style.display = 'block';
+      } finally {
+        $('placeBtn').disabled = false;
+      }
+    };
+
+    load().catch(() => {
+      $('menuList').innerHTML = `<div class="empty" style="color:var(--bad)">Could not connect to My Restaurant Wi-Fi. Please check Step 1 Wi-Fi connection (YourGuestWiFi).</div>`;
+    });
+  })();
+  </script>
+</body>
+</html>

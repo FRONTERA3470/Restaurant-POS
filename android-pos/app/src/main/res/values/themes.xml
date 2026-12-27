@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.UniversalPOS" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0E0D0C</item>
+        <item name="android:statusBarColor">#090807</item>
+        <item name="android:navigationBarColor">#090807</item>
+    </style>
+</resources>
