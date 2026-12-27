@@ -81,12 +81,28 @@ Install the generated APK (`app\build\outputs\apk\release\app-release.apk`) on a
 ## Project Layout
 ```
 Universal-Restaurant-POS-GitHub/
-├── pc-master/          # .NET 8 Master POS, Sync Server, CloudServices, ESC/POS printer & web UI
-│   ├── wwwroot/        # Desktop UI (index.html, master.js, master.css) + Guest QR (order.html)
-│   └── ...             # Program.cs, DataStore.cs, Models.cs, CloudServices.cs, EscPosPrinter.cs
+├── pc-master/          # Windows .NET 8 Master POS, Sync Server, CloudServices, ESC/POS printer & web UI
+│   ├── wwwroot/        # Desktop UI (index.html, master.js, master.css), KDS (kitchen.html) & Guest QR (order.html)
+│   └── ...             # Program.cs, DataStore.cs, Models.cs, CloudServices.cs, AdvancedFeatures.cs, EscPosPrinter.cs
+├── linux-master/       # Cross-platform headless Linux Master Server (x64 & arm64/Raspberry Pi + systemd unit)
+├── ios-master/         # Native SwiftUI iOS/iPadOS Master Control app (CryptoKit + NWListener + TCP-9100 + XcodeGen)
 ├── android-master/     # Standalone PC-free Android Master Control app (BT / USB-OTG / TCP-9100)
 ├── android-pos/        # Kotlin + Jetpack Compose Android Staff POS app (BT / TCP-9100 + Sync Key)
+├── .github/workflows/  # Automated CI building Linux (x64/arm64) & iOS Simulator app on macos-latest
 ├── .gitignore
 ├── LICENSE
 └── README.md
 ```
+
+### Linux Master Server (`linux-master/`)
+```bash
+tar -xzf UniversalPos-Master-linux-x64.tar.gz -C /opt/universalpos
+/opt/universalpos/Start-UniversalPos-Linux.sh
+```
+For auto-start on boot, copy `universalpos.service` to `/etc/systemd/system/` and run `sudo systemctl enable --now universalpos`.
+
+### iOS Master Control App (`ios-master/`)
+Apple requires **macOS + Xcode** to compile & sign native iOS binaries.
+- Either download the auto-built artifact from **GitHub Actions → `Build Linux & iOS Master`**, **or**
+- On a Mac: `cd ios-master && brew install xcodegen && xcodegen generate && open UniversalPosMaster.xcodeproj`.
+- You can also use **Safari → Add to Home Screen** on the Master Server's web UI (`/`, `/kitchen`, `/order`) on any iPhone/iPad right away.

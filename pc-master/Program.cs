@@ -220,6 +220,9 @@ var app = builder.Build();
 var qrRateLimit = new ConcurrentDictionary<string, long>(StringComparer.OrdinalIgnoreCase);
 var qrVerifyRateLimit = new ConcurrentDictionary<string, (long WindowStartMs, int Count)>(StringComparer.OrdinalIgnoreCase);
 var qrStatusRateLimit = new ConcurrentDictionary<string, (long WindowStartMs, int Count)>(StringComparer.OrdinalIgnoreCase);
+var kdsRateLimit = new ConcurrentDictionary<string, (long WindowStartMs, int Count)>(StringComparer.OrdinalIgnoreCase);
+var hubRateLimit = new ConcurrentDictionary<string, (long WindowStartMs, int Count)>(StringComparer.OrdinalIgnoreCase);
+var staffLoginAttempts = new ConcurrentDictionary<string, (long WindowStartMs, int Fails)>(StringComparer.OrdinalIgnoreCase);
 
 static (bool Ok, string Normalized, string Error) ValidateGuestName(string? raw)
 {
@@ -455,7 +458,7 @@ app.Use(async (ctx, next) =>
                 ctx.Response.Headers["Content-Security-Policy"] =
                     "default-src 'self'; script-src 'self' 'unsafe-inline' https://checkout.razorpay.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://api.razorpay.com https://checkout.razorpay.com; frame-src https://api.razorpay.com https://checkout.razorpay.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
             }
-            if (path.StartsWith("/api/public/"))
+            if (path.StartsWith("/api/public/") || path.StartsWith("/api/kitchen/") || path == "/api/hub/branch-summary")
             {
                 var maxBodyFeat = ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
                 if (maxBodyFeat is not null && !maxBodyFeat.IsReadOnly) maxBodyFeat.MaxRequestBodySize = 16_384;
@@ -472,6 +475,12 @@ app.Use(async (ctx, next) =>
     ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
     ctx.Response.Headers["X-Frame-Options"] = "DENY";
     ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
+    if (path.StartsWith("/api/public/") || path.StartsWith("/api/kitchen/") || path == "/api/hub/branch-summary")
+    {
+        var maxBodyFeat = ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
+        if (maxBodyFeat is not null && !maxBodyFeat.IsReadOnly)
+            maxBodyFeat.MaxRequestBodySize = 16_384;
+    }
     if (isPublicQrRoute)
     {
         // Strict browser & framing isolation for public guest ordering routes
@@ -482,17 +491,10 @@ app.Use(async (ctx, next) =>
             ctx.Response.Headers["Content-Security-Policy"] =
                 "default-src 'self'; script-src 'self' 'unsafe-inline' https://checkout.razorpay.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://api.razorpay.com https://checkout.razorpay.com; frame-src https://api.razorpay.com https://checkout.razorpay.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
         }
-        if (path.StartsWith("/api/public/"))
-        {
-            // Strict 16 KB payload limit on guest QR API (vs 20 MB global POS/sync limit)
-            var maxBodyFeat = ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
-            if (maxBodyFeat is not null && !maxBodyFeat.IsReadOnly)
-                maxBodyFeat.MaxRequestBodySize = 16_384;
-            if (path.StartsWith("/api/public/order-status/"))
-                ctx.Response.Headers["Cache-Control"] = "no-store";
-            else if (path == "/api/public/menu" || path == "/api/public/menu-version")
-                ctx.Response.Headers["Cache-Control"] = "no-cache";
-        }
+        if (path.StartsWith("/api/public/order-status/"))
+            ctx.Response.Headers["Cache-Control"] = "no-store";
+        else if (path == "/api/public/menu" || path == "/api/public/menu-version")
+            ctx.Response.Headers["Cache-Control"] = "no-cache";
     }
 
     if (!isLoopback)
@@ -1043,6 +1045,11 @@ app.MapPost("/api/auth/login-user", async (UserLoginRequest req, HttpContext ctx
     var settings = await db.ReadAsync(d => d.Settings);
     if (settings.Otp.Enabled && settings.Otp.RequireOtpOnStaffLogin)
     {
+        var ip = ClientIpKey(ctx);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (staffLoginAttempts.TryGetValue(ip, out var sat) && nowMs - sat.WindowStartMs <= 60_000 && sat.Fails >= 8)
+            return Results.Json(new { ok = false, staffOtpRequired = true, error = "Too many wrong staff OTP attempts. Wait 1 minute." }, statusCode: 429);
+
         var matchedStaff = await db.ReadAsync(d => d.Staff.FirstOrDefault(s => s.Active && s.Name.Equals(name, StringComparison.OrdinalIgnoreCase)));
         var ch = (req.OtpChannel ?? "auto").Trim().ToLowerInvariant();
         string target = (req.Target ?? "").Trim();
@@ -1059,7 +1066,12 @@ app.MapPost("/api/auth/login-user", async (UserLoginRequest req, HttpContext ctx
         }
         var chk = otpSvc.VerifyOtp("staff", target, req.OtpCode ?? "", settings.Otp, channel: ch == "auto" ? null : ch);
         if (!chk.Ok)
+        {
+            staffLoginAttempts.AddOrUpdate(ip, _ => (nowMs, 1),
+                (_, prev) => nowMs - prev.WindowStartMs > 60_000 ? (nowMs, 1) : (prev.WindowStartMs, prev.Fails + 1));
             return Results.Json(new { ok = false, staffOtpRequired = true, error = chk.Message }, statusCode: chk.StatusCode);
+        }
+        staffLoginAttempts.TryRemove(ip, out _);
     }
 
     var hdrDev = ctx.Request.Headers["X-INV-Device"].FirstOrDefault()?.Trim() ?? "";
@@ -3072,8 +3084,13 @@ app.MapGet("/api/kitchen/orders", async (DataStore db) =>
     return Results.Ok(data);
 });
 
-app.MapPost("/api/kitchen/orders/{id}/status", async (string id, KitchenStatusRequest req, DataStore db) =>
+app.MapPost("/api/kitchen/orders/{id}/status", async (string id, KitchenStatusRequest req, HttpContext ctx, DataStore db) =>
 {
+    var ip = ClientIpKey(ctx);
+    var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    var kc = kdsRateLimit.AddOrUpdate(ip, _ => (nowMs, 1), (_, prev) => nowMs - prev.WindowStartMs > 60_000 ? (nowMs, 1) : (prev.WindowStartMs, prev.Count + 1));
+    if (kc.Count > 120) return Results.Json(new { error = "Too many KDS status updates." }, statusCode: 429);
+
     var clean = (req.Status ?? "").Trim().ToLowerInvariant();
     if (clean is not ("preparing" or "ready" or "served"))
         return Results.BadRequest(new { error = "Status must be preparing, ready, or served." });
@@ -3124,8 +3141,10 @@ app.MapGet("/api/pos/bills/{id}/share", async (string id, DataStore db) =>
     return Results.Ok(new { ok = true, receiptUrl, whatsappUrl = waUrl });
 });
 
-app.MapGet("/receipt/{id}", async (string id, string? sig, DataStore db) =>
+app.MapGet("/receipt/{id}", async (string id, string? sig, HttpContext ctx, DataStore db) =>
 {
+    ctx.Response.Headers["Cache-Control"] = "no-store";
+    ctx.Response.Headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'";
     var data = await db.ReadAsync(d => (Bill: d.Bills.FirstOrDefault(b => b.Id == id), Settings: d.Settings));
     if (data.Bill is null) return Results.NotFound("Receipt not found.");
     var seed = data.Settings.Ecosystem.SyncApiKey + data.Settings.AdminPasswordHash;
@@ -3273,10 +3292,10 @@ app.MapPost("/api/pos/orders/split-settle", async (SplitSettleRequest req, DataS
         if (picked.Count == 0) return ("Selected lines not found on order.", null, null);
 
         var t = BillingCalculator.Compute(picked, 0m, "flat", ord.ApplyGst, d.Settings);
-        var tip = Math.Max(0m, Math.Round(req.TipAmount ?? 0m, 2));
+        var tip = Math.Clamp(Math.Round(req.TipAmount ?? 0m, 2), 0m, 100_000m);
         var grand = Math.Round(t.GrandTotal + tip, 2);
         var bNo = d.NextBillNumber++;
-        var mode = string.IsNullOrWhiteSpace(req.PaymentMode) ? "Cash" : req.PaymentMode.Trim();
+        var mode = req.PaymentMode is "Cash" or "UPI" or "Card" or "Split" ? req.PaymentMode : "Cash";
         var bill = new BillRecord
         {
             Id = $"spl-{Guid.NewGuid():N}"[..12],
@@ -3344,6 +3363,11 @@ app.MapPost("/api/pos/auth/recovery-codes/generate", async (DataStore db) =>
 // ==================== 9. MULTI-BRANCH / FRANCHISE SUMMARY HUB ====================
 app.MapPost("/api/hub/branch-summary", async (BranchPushRequest req, HttpContext ctx, DataStore db) =>
 {
+    var ip = ClientIpKey(ctx);
+    var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    var hc = hubRateLimit.AddOrUpdate(ip, _ => (nowMs, 1), (_, prev) => nowMs - prev.WindowStartMs > 60_000 ? (nowMs, 1) : (prev.WindowStartMs, prev.Count + 1));
+    if (hc.Count > 20) return Results.Json(new { ok = false, error = "Hub rate limit exceeded." }, statusCode: 429);
+
     var expectedKey = await db.ReadAsync(d => d.Settings.Branch.IsCentralHub ? d.Settings.Branch.HubApiKey : "");
     var providedKey = ctx.Request.Headers["X-BM-Hub-Key"].FirstOrDefault()?.Trim() ?? "";
     if (string.IsNullOrWhiteSpace(expectedKey) || expectedKey.Length != providedKey.Length ||
@@ -3352,6 +3376,9 @@ app.MapPost("/api/hub/branch-summary", async (BranchPushRequest req, HttpContext
 
     if (req.Summary is null || string.IsNullOrWhiteSpace(req.Summary.BranchId))
         return Results.BadRequest(new { error = "Valid summary required." });
+    req.Summary.BranchId = SanitizeSingleLine(req.Summary.BranchId, 40);
+    req.Summary.BranchName = SanitizeSingleLine(req.Summary.BranchName, 60);
+    req.Summary.DateIso = SanitizeSingleLine(req.Summary.DateIso, 12);
 
     await db.WriteAsync(d =>
     {

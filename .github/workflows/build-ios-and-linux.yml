@@ -1,0 +1,55 @@
+name: Build Linux & iOS Master
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        rid: [linux-x64, linux-arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Publish Linux Master (${{ matrix.rid }})
+        run: |
+          dotnet publish linux-master/UniversalPos.Linux.csproj \
+            -c Release -r ${{ matrix.rid }} --self-contained true \
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+            -o out-${{ matrix.rid }}
+          cp linux-master/Start-UniversalPos-Linux.sh linux-master/universalpos.service out-${{ matrix.rid }}/
+          chmod +x out-${{ matrix.rid }}/UniversalPos-Master-linux out-${{ matrix.rid }}/Start-UniversalPos-Linux.sh
+          tar -czf UniversalPos-Master-${{ matrix.rid }}.tar.gz -C out-${{ matrix.rid }} .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-master-${{ matrix.rid }}
+          path: UniversalPos-Master-${{ matrix.rid }}.tar.gz
+
+  build-ios-master:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project & build unsigned iOS Simulator app
+        working-directory: ios-master
+        run: |
+          xcodegen generate
+          xcodebuild -project UniversalPosMaster.xcodeproj \
+            -scheme UniversalPosMaster \
+            -configuration Release \
+            -sdk iphonesimulator \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+          ditto -c -k --sequesterRsrc --keepParent \
+            $(find ~/Library/Developer/Xcode/DerivedData -name "UniversalPosMaster.app" -type d | head -n 1) \
+            ../UniversalPos-Master-iOS-Simulator.app.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-master-simulator
+          path: UniversalPos-Master-iOS-Simulator.app.zip

@@ -32,13 +32,23 @@ public sealed class RemoteTunnelService : IDisposable
 
     public string? FindBinary()
     {
-        var candidates = new[]
-        {
-            Path.Combine(_rootDir, "cloudflared.exe"),
-            Path.Combine(AppContext.BaseDirectory, "cloudflared.exe"),
-            @"C:\Program Files (x86)\cloudflared\cloudflared.exe",
-            @"C:\Program Files\cloudflared\cloudflared.exe"
-        };
+        var isWin = OperatingSystem.IsWindows();
+        var binName = isWin ? "cloudflared.exe" : "cloudflared";
+        var candidates = isWin
+            ? new[]
+            {
+                Path.Combine(_rootDir, binName),
+                Path.Combine(AppContext.BaseDirectory, binName),
+                @"C:\Program Files (x86)\cloudflared\cloudflared.exe",
+                @"C:\Program Files\cloudflared\cloudflared.exe"
+            }
+            : new[]
+            {
+                Path.Combine(_rootDir, binName),
+                Path.Combine(AppContext.BaseDirectory, binName),
+                "/usr/local/bin/cloudflared",
+                "/usr/bin/cloudflared"
+            };
         foreach (var c in candidates)
         {
             if (File.Exists(c)) return c;

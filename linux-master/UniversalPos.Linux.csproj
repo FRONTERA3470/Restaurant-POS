@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>UniversalPos-Master-linux</AssemblyName>
+    <RootNamespace>UniversalPos</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Version>2.6.0</Version>
+    <Product>Universal Restaurant POS Master Server (Linux)</Product>
+    <Description>Cross-platform headless Linux Master POS, Sync Server, KDS, QR Ordering &amp; Cloud Gateway</Description>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DefaultItemExcludes>$(DefaultItemExcludes);publish\**;data\**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Reuse the exact shared backend & embedded web UI from pc-master (no duplication!) -->
+    <Compile Include="..\pc-master\Models.cs" Link="Models.cs" />
+    <Compile Include="..\pc-master\CloudServices.cs" Link="CloudServices.cs" />
+    <Compile Include="..\pc-master\AdvancedFeatures.cs" Link="AdvancedFeatures.cs" />
+    <Compile Include="..\pc-master\DataStore.cs" Link="DataStore.cs" />
+    <Compile Include="..\pc-master\EscPosPrinter.cs" Link="EscPosPrinter.cs" />
+    <Compile Include="..\pc-master\RemoteTunnelService.cs" Link="RemoteTunnelService.cs" />
+    <Compile Include="..\pc-master\Program.cs" Link="Program.cs" />
+    <EmbeddedResource Include="..\pc-master\wwwroot\**\*" LogicalName="wwwroot/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

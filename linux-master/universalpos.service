@@ -1,0 +1,16 @@
+[Unit]
+Description=Universal Restaurant POS Master Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/universalpos
+ExecStart=/opt/universalpos/UniversalPos-Master-linux --port 8080 --data /var/lib/universalpos
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

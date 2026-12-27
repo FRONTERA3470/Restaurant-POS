@@ -36,6 +36,7 @@ public static class EscPosPrinter
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
+#if WINDOWS
             try { printers = EnumWindowsPrinters(); } catch { }
             try
             {
@@ -49,6 +50,20 @@ public static class EscPosPrinter
                             comPorts.Add(val);
                     }
                 }
+                comPorts.Sort(StringComparer.OrdinalIgnoreCase);
+            }
+            catch { }
+#endif
+        }
+        else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+        {
+            try
+            {
+                if (Directory.Exists("/dev/usb"))
+                    printers.AddRange(Directory.GetFiles("/dev/usb", "lp*"));
+                foreach (var p in Directory.GetFiles("/dev", "ttyUSB*").Concat(Directory.GetFiles("/dev", "ttyACM*")).Concat(Directory.GetFiles("/dev", "rfcomm*")))
+                    comPorts.Add(p);
+                printers.Sort(StringComparer.OrdinalIgnoreCase);
                 comPorts.Sort(StringComparer.OrdinalIgnoreCase);
             }
             catch { }
@@ -301,6 +316,8 @@ public static class EscPosPrinter
             if (string.Equals(mode, "tcp-9100", StringComparison.OrdinalIgnoreCase))
             {
                 var host = (printerSettings.NetworkHost ?? "").Trim();
+                if (host.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+                    return new PrintResult(false, mode, "", "Invalid printer IP or hostname.", previewText, rawBytes.Length);
                 var port = printerSettings.NetworkPort is > 0 and <= 65535 ? printerSettings.NetworkPort : 9100;
                 if (string.IsNullOrWhiteSpace(host))
                     return new PrintResult(false, mode, "", "Enter printer IP address (e.g. 192.168.1.50).", previewText, rawBytes.Length);
@@ -319,7 +336,22 @@ public static class EscPosPrinter
             }
 
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-                return new PrintResult(false, mode, printerSettings.PrinterName, "Direct USB/COM spooler is Windows-only. Use tcp-9100 or browser.", previewText, rawBytes.Length);
+            {
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && mode is "usb-raw" or "serial-com")
+                {
+                    var devPath = (mode == "serial-com" ? printerSettings.ComPort : printerSettings.PrinterName)?.Trim() ?? "";
+                    if (string.IsNullOrWhiteSpace(devPath) || !devPath.StartsWith("/dev/", StringComparison.Ordinal) || devPath.Contains(".."))
+                        return new PrintResult(false, mode, devPath, "On Linux, select a /dev/usb/lp* or /dev/ttyUSB* / /dev/rfcomm* device, or use tcp-9100.", previewText, rawBytes.Length);
+                    for (int i = 0; i < copies; i++)
+                    {
+                        using var fs = new FileStream(devPath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
+                        fs.Write(rawBytes, 0, rawBytes.Length);
+                        fs.Flush();
+                    }
+                    return new PrintResult(true, mode, devPath, $"Sent {copies} copy(s) to {devPath}.", previewText, rawBytes.Length);
+                }
+                return new PrintResult(false, mode, printerSettings.PrinterName, "Direct USB/COM spooler is Windows/Linux-dev only. Use tcp-9100 or browser.", previewText, rawBytes.Length);
+            }
 
             if (string.Equals(mode, "serial-com", StringComparison.OrdinalIgnoreCase))
             {
