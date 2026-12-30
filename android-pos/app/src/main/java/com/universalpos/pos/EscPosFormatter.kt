@@ -9,7 +9,7 @@ import kotlin.math.abs
  * - QR printing removed (on-screen QR stays available inside the app!).
  * - Explicit normal-height resets (ESC ! 0x00, GS ! 0x00) prevent vertical stretching on MT580P!
  * - Minimal KOT: strictly Order #, Table/Area, items ordered, and time.
- * - Minimal Prepaid Token: strictly Token # (PREPAID), dishes, time, and phone/name (NO hotel name).
+ * - Prepaid Token: restaurant name, Token # (PREPAID), dishes, time, and phone/name.
  */
 object EscPosFormatter {
 
@@ -22,7 +22,52 @@ object EscPosFormatter {
         return "upi://pay?pa=$upiId&pn=${Uri.encode(payee)}&am=$amtStr&cu=INR&tn=${Uri.encode(note)}"
     }
 
-    fun buildBillSlip(bill: BillRecord, settings: RestaurantSettings, isProforma: Boolean = false): ReceiptPreviewData {
+    fun buildWhatsAppBillUrl(
+        bill: BillRecord,
+        settings: RestaurantSettings,
+        phoneOverride: String = ""
+    ): String {
+        val raw = phoneOverride.ifBlank { bill.customerPhone }
+        val digits = raw.filter { it.isDigit() }
+        val waNum = when {
+            digits.length == 10 -> "91$digits"
+            digits.length >= 11 -> digits
+            else -> ""
+        }
+        val lines = buildList {
+            add("*${settings.name.uppercase(Locale.US)}*")
+            if (settings.address.isNotBlank()) add(settings.address)
+            if (settings.phone.isNotBlank()) add("Ph: ${settings.phone}")
+            add("--------------------------")
+            add("Bill: ${bill.invoiceNo}  |  Area: ${bill.spaceName}")
+            if (bill.customerName.isNotBlank()) add("Guest: ${bill.customerName}")
+            add("Date: ${IstTime.dateSlip(bill.settledAtMs)} ${IstTime.timeShort(bill.settledAtMs)}")
+            add("--------------------------")
+            for (i in bill.items) {
+                val v = if (i.variantLabel.isNotBlank() && i.variantLabel != "Regular") " (${i.variantLabel})" else ""
+                add("${i.quantity}x ${i.name}$v = Rs.${f2(i.unitPrice * i.quantity)}")
+            }
+            add("--------------------------")
+            if (bill.discountAmount > 0.0) add("Discount: -Rs.${f2(bill.discountAmount)}")
+            if (bill.gstApplied && (bill.cgstAmount + bill.sgstAmount) > 0.0) {
+                add("GST: Rs.${f2(bill.cgstAmount + bill.sgstAmount)}")
+            }
+            add("*TOTAL: Rs.${f2(bill.grandTotal)}*")
+            add("Payment: ${bill.paymentMode} (${if (bill.status == "cancelled") "CANCELLED" else "PAID"})")
+            add("--------------------------")
+            val footer = settings.receiptFooter.replace('\n', ' ').trim().ifBlank { "Thank you for dining with us!" }
+            add(footer)
+        }.joinToString("\n")
+        val encoded = Uri.encode(lines)
+        return if (waNum.isNotEmpty()) "https://wa.me/$waNum?text=$encoded" else "https://wa.me/?text=$encoded"
+    }
+
+    fun buildBillSlip(
+        bill: BillRecord,
+        settings: RestaurantSettings,
+        isProforma: Boolean = false,
+        includeQr: Boolean = false
+    ): ReceiptPreviewData {
         val width = settings.lineWidth.coerceIn(28, 48)
         val b = Builder(width)
 
@@ -53,7 +98,7 @@ object EscPosFormatter {
         b.alignLeft()
         b.pair("Bill: ${bill.invoiceNo}", "Tkn: #${bill.tokenNumber}")
         b.pair("Date: ${IstTime.dateSlip(bill.settledAtMs)}", IstTime.timeShort(bill.settledAtMs))
-        b.pair("Area: ${sanitize(bill.spaceName)}", if (bill.orderType == "parcel") "PARCEL" else if (bill.orderType == "token") "PREPAID" else "Pax: ${bill.guests}")
+        b.pair("Area: ${sanitize(bill.spaceName)}", if (bill.orderType == "parcel") "PARCEL" else if (bill.orderType == "token") "PREPAID" else "")
         if (bill.customerName.isNotBlank() || bill.customerPhone.isNotBlank()) {
             val cust = listOf(bill.customerName, bill.customerPhone).filter { it.isNotBlank() }.joinToString(" ")
             b.line("Guest: ${sanitize(cust)}")
@@ -114,6 +159,17 @@ object EscPosFormatter {
             b.rule('-')
         }
 
+        if (includeQr && bill.grandTotal > 0.0) {
+            val upiUri = buildUpiUri(settings, bill.grandTotal, bill.invoiceNo)
+            if (!upiUri.isNullOrBlank()) {
+                b.rule('-').alignCenter().bold(true)
+                b.line("SCAN TO PAY (UPI)")
+                b.bold(false)
+                b.qrCode(upiUri, "Rs.${f2(bill.grandTotal)}")
+                b.line(sanitize(settings.upiId))
+            }
+        }
+
         b.alignCenter()
         settings.receiptFooter.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.forEach {
             b.line(sanitize(it))
@@ -128,7 +184,11 @@ object EscPosFormatter {
         return ReceiptPreviewData(title, b.toPreview(), b.toBytes(), "Bill-${bill.invoiceNo}")
     }
 
-    fun buildProformaFromOrder(order: OrderRecord, settings: RestaurantSettings): ReceiptPreviewData {
+    fun buildProformaFromOrder(
+        order: OrderRecord,
+        settings: RestaurantSettings,
+        includeQr: Boolean = false
+    ): ReceiptPreviewData {
         val t = BillingCalc.compute(order.items, order.discountValue, order.discountType, order.applyGst, settings)
         val temp = BillRecord(
             id = order.id, billNumber = order.tokenNumber, invoiceNo = "EST-${order.tokenNumber}",
@@ -143,12 +203,12 @@ object EscPosFormatter {
             cashTendered = 0.0, changeReturned = 0.0, staffName = order.staffName, deviceName = order.deviceName,
             status = "estimate", settledAtMs = System.currentTimeMillis()
         )
-        return buildBillSlip(temp, settings, isProforma = true)
+        return buildBillSlip(temp, settings, isProforma = true, includeQr = includeQr)
     }
 
     /**
-     * Minimal Prepaid Token — NO hotel name, NO vertical stretch:
-     * Only Token #, (PREPAID), ordered dishes, time, and phone/name below it.
+     * Prepaid Token with restaurant name header, NO vertical stretch:
+     * Restaurant name, Token #, (PREPAID), ordered dishes, time, and phone/name below it.
      */
     fun buildPrepaidTokenSlip(
         tokenNumber: Int,
@@ -163,6 +223,7 @@ object EscPosFormatter {
 
         b.init()
         b.alignCenter().bold(true)
+        if (settings.name.isNotBlank()) b.line(sanitize(settings.name).uppercase(Locale.US))
         b.line("TOKEN #$tokenNumber (PREPAID)")
         b.bold(false)
         b.rule('-')
@@ -284,6 +345,22 @@ object EscPosFormatter {
         fun alignLeft() = apply { align = 0; bytes.add(0x1B); bytes.add(0x61); bytes.add(0x00) }
         fun alignCenter() = apply { align = 1; bytes.add(0x1B); bytes.add(0x61); bytes.add(0x01) }
         fun bold(on: Boolean) = apply { bytes.add(0x1B); bytes.add(0x45); bytes.add(if (on) 1 else 0) }
+
+        fun qrCode(data: String, amountLabel: String) = apply {
+            val payload = data.toByteArray(Charsets.UTF_8)
+            val storeLen = payload.size + 3
+            val pL = (storeLen and 0xFF).toByte()
+            val pH = ((storeLen shr 8) and 0xFF).toByte()
+            bytes.addAll(listOf<Byte>(0x1D, 0x28, 0x6B, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00))
+            bytes.addAll(listOf<Byte>(0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x43, 0x06))
+            bytes.addAll(listOf<Byte>(0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x45, 0x31))
+            bytes.addAll(listOf<Byte>(0x1D, 0x28, 0x6B, pL, pH, 0x31, 0x50, 0x30))
+            bytes.addAll(payload.toList())
+            bytes.addAll(listOf<Byte>(0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x51, 0x30))
+            bytes.add(0x0A)
+            preview.appendLine("       [  UPI QR CODE  ]")
+            preview.appendLine("       [  $amountLabel  ]")
+        }
 
         fun rule(ch: Char) = apply {
             val r = ch.toString().repeat(width)

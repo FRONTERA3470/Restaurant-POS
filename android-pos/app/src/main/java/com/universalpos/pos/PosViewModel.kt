@@ -214,6 +214,72 @@ class PosViewModel(app: Application) : AndroidViewModel(app) {
     private val _curOrderStatus = MutableStateFlow("open")
     val curOrderStatus: StateFlow<String> = _curOrderStatus.asStateFlow()
 
+    private val _curPaymentStatus = MutableStateFlow("")
+    val curPaymentStatus: StateFlow<String> = _curPaymentStatus.asStateFlow()
+
+    fun setDraftPaymentStatus(status: String) {
+        val clean = if (status == "paid") "paid" else "cod"
+        _curPaymentStatus.value = clean
+        val oid = _curOrderId.value
+        if (oid != null) setOrderPaymentStatus(oid, clean)
+    }
+
+    fun setOrderPaymentStatus(orderId: String, status: String) {
+        val clean = if (status == "paid") "paid" else "cod"
+        refreshDb(triggerSync = true) { d ->
+            val idx = d.activeOrders.indexOfFirst { it.id == orderId }
+            if (idx >= 0) {
+                d.activeOrders[idx] = d.activeOrders[idx].copy(
+                    paymentStatus = clean,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            }
+        }
+        if (_curOrderId.value == orderId) _curPaymentStatus.value = clean
+        showToast(if (clean == "paid") "Parcel marked Paid ✓" else "Parcel marked Pay on Delivery")
+    }
+
+    fun updateOrderCustomer(orderId: String, name: String, phone: String) {
+        val cleanName = name.trim()
+        val cleanPhone = phone.trim()
+        refreshDb(triggerSync = true) { d ->
+            val idx = d.activeOrders.indexOfFirst { it.id == orderId }
+            if (idx >= 0) {
+                val cur = d.activeOrders[idx]
+                val nextSpaceName = if (cur.orderType == "parcel" || cur.spaceId == "PARCEL") {
+                    if (cleanName.isBlank()) "Parcel #${cur.tokenNumber}" else "Parcel · $cleanName"
+                } else cur.spaceName
+                d.activeOrders[idx] = cur.copy(
+                    customerName = cleanName,
+                    customerPhone = cleanPhone,
+                    spaceName = nextSpaceName,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            }
+        }
+        if (_curOrderId.value == orderId) {
+            _custName.value = cleanName
+            _custPhone.value = cleanPhone
+        }
+        showToast("Name & number saved ✓")
+    }
+
+    fun updateBillCustomer(billId: String, name: String, phone: String) {
+        val cleanName = name.trim()
+        val cleanPhone = phone.trim()
+        refreshDb(triggerSync = true) { d ->
+            val idx = d.bills.indexOfFirst { it.id == billId && it.orderType == "token" }
+            if (idx >= 0) {
+                d.bills[idx] = d.bills[idx].copy(
+                    customerName = cleanName,
+                    customerPhone = cleanPhone,
+                    tokenStatusUpdatedAtMs = System.currentTimeMillis()
+                )
+            }
+        }
+        showToast("Token name & number saved ✓")
+    }
+
     private val _curOrderToken = MutableStateFlow(0)
     val curOrderToken: StateFlow<Int> = _curOrderToken.asStateFlow()
 
@@ -720,6 +786,7 @@ class PosViewModel(app: Application) : AndroidViewModel(app) {
             _curLinkedSpaceIds.value = emptyList()
             _curOrderId.value = null
             _curOrderStatus.value = "open"
+            _curPaymentStatus.value = if (spaceId == "PARCEL") "cod" else ""
             _curOrderToken.value = 0
             _curOrderCreatedMs.value = 0L
             _curOrderStaffName.value = ""
@@ -751,6 +818,7 @@ class PosViewModel(app: Application) : AndroidViewModel(app) {
         _curLinkedSpaceIds.value = ord.linkedSpaceIds
         _curOrderId.value = ord.id
         _curOrderStatus.value = ord.status
+        _curPaymentStatus.value = ord.paymentStatus.ifBlank { if (ord.orderType == "parcel" || ord.spaceId == "PARCEL") "cod" else "" }
         _curOrderToken.value = ord.tokenNumber
         _curOrderCreatedMs.value = ord.createdAtMs
         _curOrderStaffName.value = ord.staffName
@@ -774,6 +842,28 @@ class PosViewModel(app: Application) : AndroidViewModel(app) {
             cur.add(OrderLineItem(PosRepository.shortId(), item.id, item.name, variant.label, item.diet, variant.price, delta))
         }
         _draftItems.value = cur
+    }
+
+    fun setItemVariantQty(item: MenuItem, variant: MenuVariant, exactQty: Int) {
+        val clamped = exactQty.coerceIn(0, 999)
+        val cur = _draftItems.value.toMutableList()
+        val idx = cur.indexOfFirst { it.menuItemId == item.id && it.variantLabel == variant.label && it.unitPrice == variant.price }
+        if (idx >= 0) {
+            if (clamped <= 0) cur.removeAt(idx) else cur[idx] = cur[idx].copy(quantity = clamped)
+        } else if (clamped > 0) {
+            cur.add(OrderLineItem(PosRepository.shortId(), item.id, item.name, variant.label, item.diet, variant.price, clamped))
+        }
+        _draftItems.value = cur
+    }
+
+    fun setLineItemQty(lineId: String, exactQty: Int) {
+        val clamped = exactQty.coerceIn(0, 999)
+        val cur = _draftItems.value.toMutableList()
+        val idx = cur.indexOfFirst { it.lineId == lineId }
+        if (idx >= 0) {
+            if (clamped <= 0) cur.removeAt(idx) else cur[idx] = cur[idx].copy(quantity = clamped)
+            _draftItems.value = cur
+        }
     }
 
     fun addCustomBeverage(name: String, price: Double, qty: Int = 1, saveToMenu: Boolean = false) {
@@ -855,12 +945,14 @@ class PosViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             val ord = if (idx >= 0) {
+                val effPayStatus = if (sp.type == "parcel") _curPaymentStatus.value.ifBlank { d.activeOrders[idx].paymentStatus.ifBlank { "cod" } } else d.activeOrders[idx].paymentStatus
                 d.activeOrders[idx].copy(
                     spaceName = label,
                     seatSlot = slot,
                     seatLabel = sl,
                     linkedSpaceIds = linked,
                     status = forceStatus ?: d.activeOrders[idx].status,
+                    paymentStatus = effPayStatus,
                     customerName = _custName.value.trim(),
                     customerPhone = _custPhone.value.trim(),
                     guests = _guests.value,
@@ -883,6 +975,7 @@ class PosViewModel(app: Application) : AndroidViewModel(app) {
                     seatLabel = sl,
                     linkedSpaceIds = linked,
                     status = forceStatus ?: "open",
+                    paymentStatus = if (sp.type == "parcel") _curPaymentStatus.value.ifBlank { "cod" } else "",
                     customerName = _custName.value.trim(),
                     customerPhone = _custPhone.value.trim(),
                     guests = _guests.value,
@@ -1015,6 +1108,7 @@ class PosViewModel(app: Application) : AndroidViewModel(app) {
         _curOrderId.value = null
         _curSpaceId.value = ""
         _curOrderStatus.value = "open"
+        _curPaymentStatus.value = ""
         _curOrderToken.value = 0
         _curOrderCreatedMs.value = 0L
         _curOrderStaffName.value = ""
@@ -1091,15 +1185,17 @@ class PosViewModel(app: Application) : AndroidViewModel(app) {
         printSlip(slip, openPreviewAfter = true)
     }
 
-    fun printEstimate() {
+    fun printEstimate(includeQr: Boolean = false) {
         if (_draftItems.value.isEmpty()) { showToast("Add dishes first."); return }
         val ord = saveCurrentOrder(silent = true) ?: return
         refreshDb(triggerSync = true) { d ->
             val idx = d.activeOrders.indexOfFirst { it.id == ord.id }
             if (idx >= 0) d.activeOrders[idx] = d.activeOrders[idx].copy(status = "billed", updatedAtMs = System.currentTimeMillis())
         }
-        printSlip(EscPosFormatter.buildProformaFromOrder(ord, _db.value.settings), openPreviewAfter = true)
+        printSlip(EscPosFormatter.buildProformaFromOrder(ord, _db.value.settings, includeQr = includeQr), openPreviewAfter = true)
     }
+
+    fun printEstimateWithQr() = printEstimate(includeQr = true)
 
     fun previewCurrentBill() {
         if (_draftItems.value.isEmpty()) { showToast("Add dishes first."); return }
@@ -1121,9 +1217,12 @@ class PosViewModel(app: Application) : AndroidViewModel(app) {
         spUpi: Double,
         spCard: Double,
         shouldPrint: Boolean,
-        applyGstOverride: Boolean
+        applyGstOverride: Boolean,
+        customerPhoneOverride: String = "",
+        onSettled: ((BillRecord, RestaurantSettings) -> Unit)? = null
     ) {
         _applyGst.value = applyGstOverride
+        if (customerPhoneOverride.isNotBlank()) _custPhone.value = customerPhoneOverride.trim()
         val ord = saveCurrentOrder(silent = true) ?: return
         val s = _db.value.settings
         val t = BillingCalc.compute(ord.items, ord.discountValue, ord.discountType, applyGstOverride, s)
@@ -1182,9 +1281,13 @@ class PosViewModel(app: Application) : AndroidViewModel(app) {
 
         createdBill?.let { b ->
             showToast(
-                if (shouldPrint) "Settled ${b.invoiceNo} · Printing…"
-                else "Settled ${b.invoiceNo} (${BillingCalc.inr(b.grandTotal)}) — No Print"
+                when {
+                    onSettled != null -> "Settled ${b.invoiceNo} · Opening WhatsApp…"
+                    shouldPrint -> "Settled ${b.invoiceNo} · Printing…"
+                    else -> "Settled ${b.invoiceNo} (${BillingCalc.inr(b.grandTotal)}) — No Print"
+                }
             )
+            onSettled?.invoke(b, s)
             if (shouldPrint) {
                 printSlip(EscPosFormatter.buildBillSlip(b, s, isProforma = false), openPreviewAfter = true)
             }
@@ -1471,12 +1574,17 @@ class PosViewModel(app: Application) : AndroidViewModel(app) {
         asc: Boolean = true
     ): Triple<List<DaySummary>, List<LedgerRow>, Double> {
         val allBills = _db.value.bills
-        val dayMeta = IstTime.daysInMonthIso(monthYm)
+        val isAll = monthYm.equals("ALL", ignoreCase = true)
+        val dayMeta = if (isAll) IstTime.lastDaysIso(5) else IstTime.daysInMonthIso(monthYm)
         val validDates = dayMeta.map { it.first }.toSet()
 
-        val inWindow = allBills.filter { validDates.contains(IstTime.dateIso(it.settledAtMs)) }.sortedBy { it.billNumber }
+        val inWindow = when {
+            selectedDate.isNotBlank() -> allBills.filter { IstTime.dateIso(it.settledAtMs) == selectedDate }
+            isAll -> allBills
+            else -> allBills.filter { validDates.contains(IstTime.dateIso(it.settledAtMs)) }
+        }.sortedBy { it.billNumber }
         val summaries = dayMeta.map { (iso, lbl, wd) ->
-            val dbills = inWindow.filter { IstTime.dateIso(it.settledAtMs) == iso }
+            val dbills = allBills.filter { IstTime.dateIso(it.settledAtMs) == iso }.sortedBy { it.billNumber }
             val paid = dbills.filter { it.status == "paid" }
             DaySummary(
                 date = iso, label = lbl, weekday = wd, totalBills = dbills.size,
@@ -1527,7 +1635,7 @@ class PosViewModel(app: Application) : AndroidViewModel(app) {
 
     fun previewPastToken(bill: BillRecord) {
         _preview.value = EscPosFormatter.buildPrepaidTokenSlip(bill.tokenNumber, bill.items, bill.customerPhone, bill.customerName, bill.settledAtMs, _db.value.settings)
-            .copy(statusMessage = "Prepaid token (no hotel name).")
+            .copy(statusMessage = "Prepaid token — tap 'Print BT' to print.")
     }
 
     fun cancelBill(billId: String, reason: String) {

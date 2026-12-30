@@ -527,7 +527,8 @@ public record TokenIssueRequest(
 
 public record TransferOrderRequest(string OrderId, string TargetSpaceId);
 public record CancelBillRequest(string Reason);
-public record PrintJobRequest(string Kind, string? Id, bool? DryRun, bool? OnlyNew, string? ModeOverride = null);
+public record PrintJobRequest(string Kind, string? Id, bool? DryRun, bool? OnlyNew, string? ModeOverride = null, bool? IncludeQr = false);
+public record CustomerInfoRequest(string? CustomerName, string? CustomerPhone);
 public record BookingCreateRequest(
     string SpaceId,
     string CustomerName,

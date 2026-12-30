@@ -226,7 +226,8 @@
   let expModePick = 'Cash';
   let ledDateSel = '';
   let ledYearSel = Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric' }).format(new Date())) || new Date().getFullYear();
-  let ledMonthSel = ''; // '' = full calendar year, else 'YYYY-MM'
+  let ledMonthSel = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7);
+  let ledScope = 'month'; // 'all' | 'month' | 'date'
   let ledMode = 'all';
   let ledStaff = 'all';
   let ledSearch = '';
@@ -674,7 +675,12 @@
         </button>`).join('')}</div>` : ''}
       ${parcels.length ? `<div class="spaces-grid">${parcels.map((o) => {
         const t = calcTotals(o.items, o.discountValue, o.discountType, o.applyGst).grand;
-        return `<button class="space-tile busy" data-open-order="${esc(o.id)}"><div class="tile-head"><span class="tile-code">PARCEL</span><span class="badge badge-open">#${o.tokenNumber}</span></div><div class="tile-name">${esc(o.customerName || `Parcel #${o.tokenNumber}`)}</div><div class="tile-amt">${inr(t)}</div><div class="tile-sub">${o.items.reduce((a, i) => a + i.quantity, 0)} items · ${elapsed(o.createdAtMs)}</div></button>`;
+        const ps = o.paymentStatus === 'paid' ? 'paid' : 'cod';
+        const pBadge = ps === 'paid'
+          ? `<span class="badge badge-free">✓ PAID PARCEL</span>`
+          : `<span class="badge badge-warn">PAY ON DELIVERY</span>`;
+        const pCust = [o.customerName, o.customerPhone].filter(Boolean).join(' · ');
+        return `<button class="space-tile busy" data-open-order="${esc(o.id)}"><div class="tile-head"><span class="tile-code">PARCEL #${o.tokenNumber}</span>${pBadge}</div><div class="tile-name">${esc(o.customerName || `Parcel #${o.tokenNumber}`)}</div><div class="tile-amt">${inr(t)}</div><div class="tile-sub">${pCust ? `${esc(pCust)} · ` : ''}${o.items.reduce((a, i) => a + i.quantity, 0)} items · ${elapsed(o.createdAtMs)}</div></button>`;
       }).join('')}</div>` : ''}
     `;
 
@@ -1046,12 +1052,14 @@
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
               <span class="small muted" style="font-weight:700">Payment:</span>
-              <button type="button" class="chip ${ps === 'paid' ? 'active' : ''}" data-bp-pay="${esc(o.id)}" data-ps="paid" style="${ps === 'paid' ? 'background:var(--ok);border-color:var(--ok);color:#061b12' : ''}">✓ Paid</button>
+              <button type="button" class="chip ${ps === 'paid' ? 'active' : ''}" data-bp-pay="${esc(o.id)}" data-ps="paid" style="${ps === 'paid' ? 'background:var(--ok);border-color:var(--ok);color:#061b12' : ''}">✓ Paid Parcel</button>
               <button type="button" class="chip ${ps === 'cod' ? 'active' : ''}" data-bp-pay="${esc(o.id)}" data-ps="cod" style="${ps === 'cod' ? 'background:var(--warn);border-color:var(--warn);color:#1f1403' : ''}">Pay on Delivery</button>
+              <button type="button" class="chip" data-bp-cust="${esc(o.id)}" title="Add or edit customer name &amp; mobile number">👤 ${o.customerName || o.customerPhone ? 'Edit Name / No.' : '+ Name / No.'}</button>
             </div>
             <div class="bsub-items">${itemSummary(o.items)}${o.notes ? `<div class="small warn" style="margin-top:4px">Note: ${esc(o.notes)}</div>` : ''}</div>
             <div class="bsub-actions">
               <button type="button" class="btn btn-outline-gold" data-bp-add="${esc(o.id)}">+ Add Dishes</button>
+              <button type="button" class="btn btn-info" data-bp-move="${esc(o.id)}">Move → Table</button>
               <button type="button" class="btn btn-ok" data-bp-paid="${esc(o.id)}">${ps === 'paid' ? '✓ Delivered' : '✓ Paid &amp; Delivered'}</button>
             </div>
           </div>`;
@@ -1072,9 +1080,25 @@
         const ord = state.activeOrders.find((x) => x.id === b.dataset.bpAdd);
         if (ord) openOrder(ord);
       });
+      subPane.querySelectorAll('[data-bp-move]').forEach((b) => b.onclick = () => {
+        const ord = state.activeOrders.find((x) => x.id === b.dataset.bpMove);
+        if (ord) openMoveDialogForOrder(ord);
+      });
       subPane.querySelectorAll('[data-bp-paid]').forEach((b) => b.onclick = () => {
         const ord = state.activeOrders.find((x) => x.id === b.dataset.bpPaid);
         if (ord) { openOrder(ord); openSettleDialog(); }
+      });
+      subPane.querySelectorAll('[data-bp-cust]').forEach((b) => b.onclick = () => {
+        const ord = state.activeOrders.find((x) => x.id === b.dataset.bpCust);
+        if (!ord) return;
+        openCustomerModal(`Parcel #${ord.tokenNumber} — Customer Details`, ord.customerName || '', ord.customerPhone || '', async (nm, ph) => {
+          await api(`/api/pos/orders/${encodeURIComponent(ord.id)}/customer`, {
+            method: 'POST',
+            body: JSON.stringify({ customerName: nm, customerPhone: ph })
+          });
+          await loadBootstrap(true);
+          toast('Parcel name & number updated ✓');
+        });
       });
       return true;
     }
@@ -1110,6 +1134,7 @@
             <div class="bsub-actions">
               <button type="button" class="btn ${ts === 'running' ? 'btn-running' : 'btn-outline-gold'}" data-bt-st="${esc(b.id)}" data-st="running">● Running Order</button>
               <button type="button" class="btn btn-ok" data-bt-st="${esc(b.id)}" data-st="delivered">✓ Delivered</button>
+              <button type="button" class="btn btn-sm" style="flex:0 0 auto;min-width:auto" data-bt-cust="${esc(b.id)}" title="Add or edit customer name &amp; mobile number">👤</button>
               <button type="button" class="btn btn-sm" style="flex:0 0 auto;min-width:auto" data-bt-rep="${esc(b.id)}" title="Reprint Token">⎙</button>
             </div>
           </div>`;
@@ -1127,6 +1152,18 @@
         } catch (err) { toast(err.message); }
       });
       subPane.querySelectorAll('[data-bt-rep]').forEach((b) => b.onclick = () => previewJob('token', b.dataset.btRep));
+      subPane.querySelectorAll('[data-bt-cust]').forEach((b) => b.onclick = () => {
+        const tok = state.bills.find((x) => x.id === b.dataset.btCust);
+        if (!tok) return;
+        openCustomerModal(`Token #${tok.tokenNumber} — Customer Details`, tok.customerName || '', tok.customerPhone || '', async (nm, ph) => {
+          await api(`/api/pos/bills/${encodeURIComponent(tok.id)}/customer`, {
+            method: 'POST',
+            body: JSON.stringify({ customerName: nm, customerPhone: ph })
+          });
+          await loadBootstrap(true);
+          toast('Token name & number updated ✓');
+        });
+      });
       return true;
     }
     return false;
@@ -1175,11 +1212,12 @@
     });
 
     const q = menuSearch.trim().toLowerCase();
+    const isSel = (m) => draft.items.some((i) => i.menuItemId === m.id && i.quantity > 0);
     const filtered = (!q && menuCat === 'NONE') ? [] : state.menuItems.filter((m) =>
       dietMatches(m) &&
       (q || menuCat === 'ALL' || menuCat === 'SHOW_MORE' || m.categoryId === menuCat) &&
       (!q || m.name.toLowerCase().includes(q) || (catById[m.categoryId]?.name || '').toLowerCase().includes(q) || (m.subCategory || '').toLowerCase().includes(q))
-    );
+    ).sort((a, b) => (isSel(b) ? 1 : 0) - (isSel(a) ? 1 : 0));
 
     $('menuGrid').innerHTML = (!q && menuCat === 'NONE')
       ? `<div class="card center" style="grid-column:1 / -1;padding:28px 18px">
@@ -1197,7 +1235,7 @@
           const ctrl = qty > 0
             ? `<span class="qbox">
                 <button type="button" class="qbtn" data-adj="${esc(m.id)}" data-vl="${esc(v.label)}" data-vp="${v.price}" data-d="-1" aria-label="Remove one">−</button>
-                <span class="qnum">${qty}</span>
+                <span class="qnum" data-set-qty="${esc(m.id)}" data-vl="${esc(v.label)}" data-vp="${v.price}" title="Click to enter exact quantity" style="cursor:pointer;text-decoration:underline dotted">${qty}</span>
                 <button type="button" class="qbtn" data-adj="${esc(m.id)}" data-vl="${esc(v.label)}" data-vp="${v.price}" data-d="1" aria-label="Add one">+</button>
               </span>`
             : `<button type="button" class="add-btn" ${!m.available ? 'disabled' : ''} data-adj="${esc(m.id)}" data-vl="${esc(v.label)}" data-vp="${v.price}" data-d="1">+ ADD</button>`;
@@ -1213,6 +1251,16 @@
       const m = state.menuItems.find((x) => x.id === b.dataset.adj);
       if (!m) return;
       adjustDraftItem(m.id, m.name, b.dataset.vl, m.diet, Number(b.dataset.vp), Number(b.dataset.d));
+    });
+    $('menuGrid').querySelectorAll('[data-set-qty]').forEach((el) => el.onclick = () => {
+      const m = state.menuItems.find((x) => x.id === el.dataset.setQty);
+      if (!m) return;
+      const cur = Number(el.textContent) || 1;
+      const raw = prompt(`Enter quantity for ${m.name} (${el.dataset.vl}):`, String(cur));
+      if (raw === null) return;
+      const val = parseInt(raw.trim(), 10);
+      if (isNaN(val) || val < 0 || val > 999) { toast('Enter a valid quantity (0–999)'); return; }
+      adjustDraftItem(m.id, m.name, el.dataset.vl, m.diet, Number(el.dataset.vp), val - cur);
     });
 
     // Cart pane
@@ -1246,7 +1294,7 @@
       const ps = draft.paymentStatus === 'paid' ? 'paid' : 'cod';
       cRow.classList.remove('hidden');
       cRow.innerHTML = `<span class="small info" style="font-weight:700">Parcel Payment:</span>` +
-        `<button type="button" class="btn btn-sm ${ps === 'paid' ? 'btn-ok' : ''}" data-draft-ps="paid">✓ Paid</button>` +
+        `<button type="button" class="btn btn-sm ${ps === 'paid' ? 'btn-ok' : ''}" data-draft-ps="paid">✓ Paid Parcel</button>` +
         `<button type="button" class="btn btn-sm ${ps === 'cod' ? 'btn-warn' : ''}" data-draft-ps="cod">Pay on Delivery</button>`;
       cRow.querySelectorAll('[data-draft-ps]').forEach((b) => b.onclick = () => {
         draft.paymentStatus = b.dataset.draftPs;
@@ -1256,7 +1304,7 @@
 
     $('custPhone').value = draft.custPhone;
     $('custName').value = draft.custName;
-    $('custGuests').value = draft.guests;
+    if ($('custGuests')) $('custGuests').value = draft.guests;
     $('discVal').value = draft.discVal;
     $('discTypeBtn').textContent = draft.discType === 'flat' ? '₹' : '%';
     const gstPct = Number(state.settings.cgstPercent) + Number(state.settings.sgstPercent);
@@ -1266,7 +1314,7 @@
     $('cartLines').innerHTML = draft.items.length ? draft.items.map((l, idx) => `
       <div class="cart-line">
         <div style="flex:1;min-width:0">
-          <div style="font-weight:600;font-size:12.5px">${l.quantity}× ${esc(l.name)}${l.variantLabel && l.variantLabel !== 'Regular' ? ` <span class="muted">(${esc(l.variantLabel)})</span>` : ''}</div>
+          <div style="font-weight:600;font-size:12.5px"><button type="button" class="xbtn" data-edit-line-qty="${idx}" title="Click to enter exact quantity" style="padding:1px 6px;margin-right:4px;font-weight:800;color:var(--gold);border:1px solid var(--gold-border);border-radius:5px">${l.quantity}×</button>${esc(l.name)}${l.variantLabel && l.variantLabel !== 'Regular' ? ` <span class="muted">(${esc(l.variantLabel)})</span>` : ''}</div>
           ${l.sentToKitchenQty < l.quantity && l.menuItemId !== 'cabin-fee' ? `<div class="small warn">NEW ${l.quantity - l.sentToKitchenQty} (unsent KOT)</div>` : ''}
         </div>
         <div style="display:flex;align-items:center;gap:6px">
@@ -1274,6 +1322,16 @@
           <button class="xbtn danger" data-rm-line="${idx}" title="Remove one">−</button>
         </div>
       </div>`).join('') : `<div class="muted center small" style="padding:20px 0">Select dishes from the menu or tap + Custom Drink.</div>`;
+    $('cartLines').querySelectorAll('[data-edit-line-qty]').forEach((b) => b.onclick = () => {
+      const idx = Number(b.dataset.editLineQty);
+      const line = draft.items[idx]; if (!line) return;
+      const raw = prompt(`Enter quantity for ${line.name}:`, String(line.quantity));
+      if (raw === null) return;
+      const val = parseInt(raw.trim(), 10);
+      if (isNaN(val) || val < 0 || val > 999) { toast('Enter a valid quantity (0–999)'); return; }
+      if (val === 0) draft.items.splice(idx, 1); else line.quantity = val;
+      renderBilling();
+    });
     $('cartLines').querySelectorAll('[data-rm-line]').forEach((b) => b.onclick = () => {
       const idx = Number(b.dataset.rmLine);
       if (draft.items[idx].quantity <= 1) draft.items.splice(idx, 1);
@@ -1355,18 +1413,18 @@
     draft.items = []; draft.custName = ''; draft.custPhone = ''; draft.discVal = '';
   }
 
-  async function printJob(kind, id, dryRun = false, onlyNew = true, modeOverride = null) {
+  async function printJob(kind, id, dryRun = false, onlyNew = true, modeOverride = null, includeQr = false) {
     try {
-      const payload = { kind, id, dryRun, onlyNew };
+      const payload = { kind, id, dryRun, onlyNew, includeQr: !!includeQr };
       if (modeOverride) payload.modeOverride = modeOverride;
       const res = await api('/api/pos/print', { method: 'POST', body: JSON.stringify(payload) });
       lastPreviewPrintJob = { kind, id };
-      $('previewTitle').textContent = kind === 'kot' ? 'KOT (Normal Height)' : kind === 'token' ? 'Prepaid Token (No Hotel Name)' : kind === 'test' ? 'Test Slip' : '58mm Bill Slip';
+      $('previewTitle').textContent = kind === 'kot' ? 'KOT (Normal Height)' : kind === 'token' ? 'Prepaid Token' : kind === 'test' ? 'Test Slip' : (includeQr ? '58mm Bill Slip + UPI QR' : '58mm Bill Slip');
       $('previewPaper').textContent = res.previewText || '';
       $('previewMsg').textContent = res.message || '';
-      $('previewPrintBtn').onclick = () => printJob(kind, id, false, false, 'usb-raw');
+      $('previewPrintBtn').onclick = () => printJob(kind, id, false, false, 'usb-raw', includeQr);
       const btBtn = $('previewPrintBtBtn');
-      if (btBtn) btBtn.onclick = () => printJob(kind, id, false, false, 'serial-com');
+      if (btBtn) btBtn.onclick = () => printJob(kind, id, false, false, 'serial-com', includeQr);
       if (!$('previewDialog').open) $('previewDialog').showModal();
       if (!dryRun) toast(res.success ? res.message : `Print warning: ${res.message}`);
     } catch (e) {
@@ -1394,18 +1452,29 @@
   function renderTokenComposer() {
     const t = calcTotals(tokItems, 0, 'flat', tokGst);
     const q = tokSearch.trim().toLowerCase();
-    const list = state.menuItems.filter((m) => m.available && (!q || m.name.toLowerCase().includes(q))).slice(0, 16);
+    const isItemChecked = (m) => tokItems.some((i) => i.menuItemId === m.id && i.quantity > 0);
+    const list = state.menuItems
+      .filter((m) => m.available && (!q || m.name.toLowerCase().includes(q)))
+      .sort((a, b) => (isItemChecked(b) ? 1 : 0) - (isItemChecked(a) ? 1 : 0))
+      .slice(0, 30);
     const body = $('tokenDialogBody');
     body.innerHTML = `
       <div class="dlg-head"><h3 class="serif warn">New Prepaid Token</h3><button type="button" class="xbtn" data-close="tokenDialog">✕</button></div>
-      <div class="small muted">Prints ONLY Token # (PREPAID), dish, time &amp; phone/name below (NO hotel name).</div>
-      <div class="toolbar-row">
-        <input id="tokSearchIn" type="search" placeholder="Search dish…" value="${esc(tokSearch)}" />
+      <div class="small muted">Check/uncheck items below, click any quantity to enter manually. Prints restaurant name, Token # (PREPAID), dish, time &amp; phone/name.</div>
+      <div class="toolbar-row" style="flex-wrap:wrap;gap:6px">
+        <input id="tokSearchIn" type="search" placeholder="Search dish…" value="${esc(tokSearch)}" style="flex:1;min-width:150px" />
+        <button type="button" class="btn btn-sm" id="tokSelAllBtn">Select All</button>
+        <button type="button" class="btn btn-sm btn-danger-outline" id="tokClearAllBtn">Clear All</button>
         <button type="button" class="btn btn-info btn-sm" id="tokCustomDrinkBtn">+ Drink</button>
       </div>
-      <div class="menu-grid" style="max-height:220px;overflow-y:auto;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))">${list.map((m) => `
-        <div class="dish-card" style="padding:8px">
-          <div class="dish-head" style="font-size:12px"><span class="diet-dot ${esc(m.diet)}"></span><span>${esc(m.name)}</span></div>
+      <div class="menu-grid" style="max-height:240px;overflow-y:auto;grid-template-columns:repeat(auto-fill,minmax(210px,1fr))">${list.map((m) => {
+        const checked = isItemChecked(m);
+        return `
+        <div class="dish-card ${checked ? 'selected' : ''}" style="padding:8px">
+          <label class="dish-head" style="font-size:12px;cursor:pointer;display:flex;align-items:center;gap:6px">
+            <input type="checkbox" data-tk-chk="${esc(m.id)}" ${checked ? 'checked' : ''} style="width:16px;height:16px;accent-color:var(--warn)" />
+            <span class="diet-dot ${esc(m.diet)}"></span><span style="flex:1">${esc(m.name)}</span>
+          </label>
           <div class="variants-row">${m.variants.slice(0, 2).map((v) => {
             const ex = tokItems.find((i) => i.menuItemId === m.id && i.variantLabel === v.label && Number(i.unitPrice) === Number(v.price));
             const qty = ex ? ex.quantity : 0;
@@ -1413,7 +1482,7 @@
             const ctrl = qty > 0
               ? `<span class="qbox" style="height:28px">
                   <button type="button" class="qbtn" style="height:28px;width:26px" data-tk-adj="${esc(m.id)}" data-vl="${esc(v.label)}" data-vp="${v.price}" data-d="-1">−</button>
-                  <span class="qnum">${qty}</span>
+                  <span class="qnum" data-tk-set="${esc(m.id)}" data-vl="${esc(v.label)}" data-vp="${v.price}" title="Click to enter exact qty" style="cursor:pointer;text-decoration:underline dotted">${qty}</span>
                   <button type="button" class="qbtn" style="height:28px;width:26px" data-tk-adj="${esc(m.id)}" data-vl="${esc(v.label)}" data-vp="${v.price}" data-d="1">+</button>
                 </span>`
               : `<button type="button" class="add-btn" style="height:28px;min-width:52px;font-size:11px;padding:0 8px" data-tk-adj="${esc(m.id)}" data-vl="${esc(v.label)}" data-vp="${v.price}" data-d="1">+ ADD</button>`;
@@ -1422,11 +1491,12 @@
               ${ctrl}
             </div>`;
           }).join('')}</div>
-        </div>`).join('')}</div>
-      ${tokItems.length ? `<div class="cart-lines" style="max-height:130px">${tokItems.map((l, i) => `<div class="cart-line"><span>${l.quantity}× ${esc(l.name)}</span><span><strong class="gold-hi">${inr(l.unitPrice * l.quantity)}</strong> <button class="xbtn danger" data-tk-rm="${i}">−</button></span></div>`).join('')}</div>` : ''}
+        </div>`;
+      }).join('')}</div>
+      ${tokItems.length ? `<div class="cart-lines" style="max-height:130px">${tokItems.map((l, i) => `<div class="cart-line"><span><button type="button" class="xbtn" data-tk-edit="${i}" title="Click to enter exact qty" style="padding:1px 6px;margin-right:4px;font-weight:800;color:var(--warn);border:1px solid var(--gold-border);border-radius:5px">${l.quantity}×</button>${esc(l.name)}</span><span><strong class="gold-hi">${inr(l.unitPrice * l.quantity)}</strong> <button class="xbtn danger" data-tk-rm="${i}" title="Remove item">✕</button></span></div>`).join('')}</div>` : ''}
       <div class="row-2">
-        <input id="tokPhoneIn" type="tel" placeholder="Phone (Optional)" value="${esc(tokPhone)}" />
-        <input id="tokNameIn" type="text" placeholder="Name (Optional)" value="${esc(tokName)}" />
+        <label class="field">Customer Name (Optional)<input id="tokNameIn" type="text" placeholder="e.g. Guest Name" value="${esc(tokName)}" /></label>
+        <label class="field">Mobile Number (Optional)<input id="tokPhoneIn" type="tel" placeholder="+91 98XXXXXXXX" value="${esc(tokPhone)}" /></label>
       </div>
       <div class="split-line">
         <label class="check-row"><input id="tokGstChk" type="checkbox" ${tokGst ? 'checked' : ''}/> Include GST</label>
@@ -1446,6 +1516,28 @@
     body.querySelector('#tokNameIn').oninput = (e) => { tokName = e.target.value; };
     body.querySelector('#tokGstChk').onchange = (e) => { tokGst = e.target.checked; renderTokenComposer(); };
     body.querySelectorAll('[data-tk-mode]').forEach((b) => b.onclick = () => { tokMode = b.dataset.tkMode; renderTokenComposer(); });
+    body.querySelector('#tokSelAllBtn').onclick = () => {
+      list.forEach((m) => {
+        if (!isItemChecked(m) && m.variants?.length) {
+          const v = m.variants[0];
+          tokItems.push({ lineId: 'tk-' + Math.random().toString(36).slice(2, 8), menuItemId: m.id, name: m.name, variantLabel: v.label, diet: m.diet, unitPrice: v.price, quantity: 1, note: '', sentToKitchenQty: 0 });
+        }
+      });
+      renderTokenComposer();
+    };
+    body.querySelector('#tokClearAllBtn').onclick = () => { tokItems = []; renderTokenComposer(); };
+    body.querySelectorAll('[data-tk-chk]').forEach((chk) => chk.onchange = () => {
+      const m = state.menuItems.find((x) => x.id === chk.dataset.tkChk); if (!m) return;
+      if (chk.checked) {
+        if (!isItemChecked(m) && m.variants?.length) {
+          const v = m.variants[0];
+          tokItems.push({ lineId: 'tk-' + Math.random().toString(36).slice(2, 8), menuItemId: m.id, name: m.name, variantLabel: v.label, diet: m.diet, unitPrice: v.price, quantity: 1, note: '', sentToKitchenQty: 0 });
+        }
+      } else {
+        tokItems = tokItems.filter((i) => i.menuItemId !== m.id);
+      }
+      renderTokenComposer();
+    });
     body.querySelectorAll('[data-tk-adj]').forEach((b) => b.onclick = () => {
       const m = state.menuItems.find((x) => x.id === b.dataset.tkAdj); if (!m) return;
       const vl = b.dataset.vl, vp = Number(b.dataset.vp), delta = Number(b.dataset.d);
@@ -1459,9 +1551,30 @@
       }
       renderTokenComposer();
     });
+    body.querySelectorAll('[data-tk-set]').forEach((el) => el.onclick = () => {
+      const m = state.menuItems.find((x) => x.id === el.dataset.tkSet); if (!m) return;
+      const vl = el.dataset.vl, vp = Number(el.dataset.vp);
+      const idx = tokItems.findIndex((i) => i.menuItemId === m.id && i.variantLabel === vl && Number(i.unitPrice) === vp);
+      const cur = idx >= 0 ? tokItems[idx].quantity : 1;
+      const raw = prompt(`Enter quantity for ${m.name}:`, String(cur));
+      if (raw === null) return;
+      const val = parseInt(raw.trim(), 10);
+      if (isNaN(val) || val < 0 || val > 999) { toast('Enter a valid quantity (0–999)'); return; }
+      if (val === 0 && idx >= 0) tokItems.splice(idx, 1);
+      else if (val > 0 && idx >= 0) tokItems[idx].quantity = val;
+      renderTokenComposer();
+    });
+    body.querySelectorAll('[data-tk-edit]').forEach((b) => b.onclick = () => {
+      const i = Number(b.dataset.tkEdit); const line = tokItems[i]; if (!line) return;
+      const raw = prompt(`Enter quantity for ${line.name}:`, String(line.quantity));
+      if (raw === null) return;
+      const val = parseInt(raw.trim(), 10);
+      if (isNaN(val) || val < 0 || val > 999) { toast('Enter a valid quantity (0–999)'); return; }
+      if (val === 0) tokItems.splice(i, 1); else line.quantity = val;
+      renderTokenComposer();
+    });
     body.querySelectorAll('[data-tk-rm]').forEach((b) => b.onclick = () => {
-      const i = Number(b.dataset.tkRm);
-      if (tokItems[i].quantity <= 1) tokItems.splice(i, 1); else tokItems[i].quantity--;
+      tokItems.splice(Number(b.dataset.tkRm), 1);
       renderTokenComposer();
     });
     body.querySelector('#tokCustomDrinkBtn').onclick = () => {
@@ -1493,6 +1606,79 @@
     body.querySelector('#tokPrintBtn').onclick = () => submitTok(true);
   }
 
+  function openMoveDialogForOrder(ord) {
+    const opts = state.spaces.filter((s) => s.id !== ord.spaceId && (s.type === 'parcel' ||
+      (isGroupable(s) && !state.activeOrders.some((o) => (o.linkedSpaceIds || []).includes(s.id)) && state.activeOrders.filter((o) => o.spaceId === s.id && !(o.linkedSpaceIds || []).length).length < 4) ||
+      !state.activeOrders.some((o) => o.spaceId === s.id || (o.linkedSpaceIds || []).includes(s.id))));
+    const body = $('moveDialogBody');
+    body.innerHTML = `<div class="dlg-head"><h3 class="serif gold">Move Bill To…</h3><button class="xbtn" data-close="moveDialog">✕</button></div>` +
+      (opts.length ? opts.map((s) => `<button class="seat-row" data-mv="${esc(s.id)}"><strong>${esc(s.name)}</strong><span class="small muted">${esc(s.type)}</span></button>`).join('') : '<div class="muted">No available tables/cabins.</div>');
+    body.querySelectorAll('[data-close]').forEach((b) => b.onclick = () => $(b.dataset.close).close());
+    body.querySelectorAll('[data-mv]').forEach((b) => b.onclick = async () => {
+      try {
+        const res = await api('/api/pos/orders/transfer', { method: 'POST', body: JSON.stringify({ orderId: ord.id, targetSpaceId: b.dataset.mv }) });
+        $('moveDialog').close();
+        await loadBootstrap(true);
+        openOrder(res.order);
+        toast(`Moved to ${res.order.spaceName}`);
+      } catch (e) { toast(e.message); }
+    });
+    $('moveDialog').showModal();
+  }
+
+  function openCustomerModal(title, initName, initPhone, onSave) {
+    const body = $('tableDialogBody');
+    body.innerHTML = `
+      <form id="custQuickForm" class="dlg-body" style="padding:0;gap:10px">
+        <div class="dlg-head">
+          <h3 class="serif gold" style="margin:0">${esc(title)}</h3>
+          <button type="button" class="xbtn" data-close="tableDialog">✕</button>
+        </div>
+        <label class="field">Customer Name<input id="cqName" type="text" placeholder="e.g. Guest Name" value="${esc(initName)}" autocomplete="off" /></label>
+        <label class="field">Mobile Number<input id="cqPhone" type="tel" placeholder="+91 98XXXXXXXX" value="${esc(initPhone)}" autocomplete="off" /></label>
+        <div class="dlg-foot">
+          <button type="button" class="btn" data-close="tableDialog">Cancel</button>
+          <button type="submit" class="btn btn-gold">Save Name &amp; Number</button>
+        </div>
+      </form>
+    `;
+    body.querySelectorAll('[data-close]').forEach((b) => b.onclick = () => $(b.dataset.close).close());
+    body.querySelector('#custQuickForm').onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        await onSave(body.querySelector('#cqName').value.trim(), body.querySelector('#cqPhone').value.trim());
+        $('tableDialog').close();
+      } catch (err) { toast(err.message); }
+    };
+    if (!$('tableDialog').open) $('tableDialog').showModal();
+    setTimeout(() => body.querySelector('#cqName')?.focus(), 40);
+  }
+
+  function buildWhatsAppReceiptUrl(phoneRaw, info) {
+    const digits = String(phoneRaw || '').replace(/\D/g, '');
+    const waNum = digits.length === 10 ? '91' + digits : (digits.length >= 11 ? digits : '');
+    const s = state.settings || {};
+    const lines = [
+      `*${(s.name || 'RESTAURANT').toUpperCase()}*`,
+      s.address ? s.address : '',
+      s.phone ? `Ph: ${s.phone}` : '',
+      `--------------------------`,
+      `Bill: ${info.invoiceNo || 'EST'}  |  Area: ${info.spaceName || ''}`,
+      info.customerName ? `Guest: ${info.customerName}` : '',
+      `Date: ${new Date().toLocaleString('en-IN')}`,
+      `--------------------------`,
+      ...(info.items || []).map((i) => `${i.quantity}x ${i.name}${i.variantLabel && i.variantLabel !== 'Regular' ? ` (${i.variantLabel})` : ''} = ₹${(Number(i.unitPrice) * Number(i.quantity)).toFixed(2)}`),
+      `--------------------------`,
+      info.disc > 0 ? `Discount: -₹${Number(info.disc).toFixed(2)}` : '',
+      info.gstApplied ? `GST: ₹${Number(info.gstAmt || 0).toFixed(2)}` : '',
+      `*TOTAL: ₹${Number(info.grand).toFixed(2)}*`,
+      `Payment: ${info.paymentMode || 'Cash'} (${info.paidStatus || 'PAID'})`,
+      `--------------------------`,
+      (s.receiptFooter || 'Thank you for dining with us!').replace(/\n/g, ' ')
+    ].filter(Boolean).join('\n');
+    return waNum ? `https://wa.me/${waNum}?text=${encodeURIComponent(lines)}` : `https://wa.me/?text=${encodeURIComponent(lines)}`;
+  }
+
   // ==================== SETTLE DIALOG ====================
   async function openSettleDialog() {
     if (!draft.items.length) { toast('Add dishes first'); return; }
@@ -1500,6 +1686,7 @@
     let mode = 'Cash';
     let applyGstNow = draft.applyGst;
     let cashGiven = '';
+    let waPhone = draft.custPhone || '';
     let spCash = '', spUpi = '0', spCard = '0';
 
     const draw = () => {
@@ -1520,6 +1707,8 @@
         ${mode === 'Cash' ? `<label class="field">Cash Received (₹)<input id="stlCashIn" type="number" value="${esc(cashGiven)}"/></label><div class="split-line"><span class="muted">Change to Return</span><strong class="ok" style="font-size:18px" id="stlChg">${inr(chg)}</strong></div>` : ''}
         ${mode === 'UPI' ? (upiUri ? `<div class="center" style="background:#fff;padding:12px;border-radius:10px;width:fit-content;margin:0 auto">${window.BMQR.toSvg(upiUri, 190)}<div style="color:#222;font-weight:700;font-size:12px;margin-top:4px">${esc(state.settings.upiId)}</div></div>` : `<div class="warn center">Set UPI ID in Settings first.</div>`) : ''}
         ${mode === 'Split' ? `<div class="row-3"><label class="field">Cash<input id="spC" type="number" value="${esc(spCash)}"/></label><label class="field">UPI<input id="spU" type="number" value="${esc(spUpi)}"/></label><label class="field">Card<input id="spD" type="number" value="${esc(spCard)}"/></label></div>` : ''}
+        <label class="field">WhatsApp Receipt Mobile (Optional)<input id="stlWaPhone" type="tel" placeholder="+91 98XXXXXXXX" value="${esc(waPhone)}"/></label>
+        <button type="button" class="btn btn-block" id="stlWaSend" style="background:#25D366;color:#05210f;font-weight:800">📲 Settle &amp; Send WhatsApp Receipt</button>
         <div class="row-2">
           <button class="btn btn-ok btn-lg" id="stlNoPrint">Settle (No Print)</button>
           <button class="btn btn-gold btn-lg" id="stlAndPrint">Settle &amp; Print</button>
@@ -1533,11 +1722,13 @@
         const c = Math.max(0, (Number(cashGiven) || 0) - t.grand);
         body.querySelector('#stlChg').textContent = inr(c);
       });
+      body.querySelector('#stlWaPhone')?.addEventListener('input', (e) => { waPhone = e.target.value; });
       body.querySelector('#spC')?.addEventListener('input', (e) => { spCash = e.target.value; });
       body.querySelector('#spU')?.addEventListener('input', (e) => { spUpi = e.target.value; });
       body.querySelector('#spD')?.addEventListener('input', (e) => { spCard = e.target.value; });
 
-      const commit = async (printReceipt) => {
+      const commit = async (printReceipt, sendWhatsapp = false) => {
+        const snapshotItems = JSON.parse(JSON.stringify(draft.items));
         const res = await api('/api/pos/orders/settle', {
           method: 'POST',
           body: JSON.stringify({
@@ -1545,18 +1736,34 @@
             cashTendered: Number(cashGiven) || 0,
             cashPaid: Number(spCash) || 0, upiPaid: Number(spUpi) || 0, cardPaid: Number(spCard) || 0,
             discountValue: Number(draft.discVal) || 0, discountType: draft.discType, applyGst: applyGstNow,
-            customerName: draft.custName, customerPhone: draft.custPhone,
+            customerName: draft.custName, customerPhone: waPhone.trim() || draft.custPhone,
             staffName: draft.staffName || staffName || 'Counter', printReceipt
           })
         });
+        if (sendWhatsapp) {
+          const waUrl = buildWhatsAppReceiptUrl(waPhone || draft.custPhone, {
+            invoiceNo: res.bill.invoiceNo,
+            spaceName: res.bill.spaceName,
+            customerName: res.bill.customerName,
+            items: snapshotItems,
+            disc: t.disc,
+            gstApplied: applyGstNow,
+            gstAmt: t.cgst + t.sgst,
+            grand: res.bill.grandTotal,
+            paymentMode: mode,
+            paidStatus: 'PAID'
+          });
+          window.open(waUrl, '_blank');
+        }
         $('settleDialog').close();
         resetDraft();
         await loadBootstrap(true);
         switchTab('floor');
-        toast(printReceipt ? `Settled ${res.bill.invoiceNo} · Printed` : `Settled ${res.bill.invoiceNo} (No Print)`);
+        toast(sendWhatsapp ? `Settled ${res.bill.invoiceNo} · Opening WhatsApp` : printReceipt ? `Settled ${res.bill.invoiceNo} · Printed` : `Settled ${res.bill.invoiceNo} (No Print)`);
       };
-      body.querySelector('#stlNoPrint').onclick = () => commit(false);
-      body.querySelector('#stlAndPrint').onclick = () => commit(true);
+      body.querySelector('#stlWaSend').onclick = () => commit(false, true);
+      body.querySelector('#stlNoPrint').onclick = () => commit(false, false);
+      body.querySelector('#stlAndPrint').onclick = () => commit(true, false);
     };
     draw();
     $('settleDialog').showModal();
@@ -2081,20 +2288,101 @@
     $('staffCashDialog').showModal();
   }
 
-  // ==================== CALENDAR-YEAR NUMBERWISE LEDGER (365/366 DAYS) ====================
-  function renderLedger() {
-    const yearStr = String(ledYearSel);
-    const isLeap = (ledYearSel % 4 === 0 && ledYearSel % 100 !== 0) || (ledYearSel % 400 === 0);
-    const yearDays = isLeap ? 366 : 365;
+  // ==================== LEDGER (ALL · CURRENT MONTH PICKER · LAST 5 DAYS) ====================
+  function openLedgerMonthPicker() {
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const inWin = state.bills.filter((b) => istDateIso(b.settledAtMs).startsWith(yearStr + '-')).sort((a, b) => a.billNumber - b.billNumber);
-    const staffOpts = [...new Set(inWin.map((b) => b.staffName).filter(Boolean))].sort();
+    const curYm = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7);
+    let pickYear = Number((ledMonthSel || curYm).slice(0, 4)) || ledYearSel;
+    let pickMonth = Number((ledMonthSel || curYm).slice(5, 7)) || 1;
+    const body = $('tableDialogBody');
+    const draw = () => {
+      body.innerHTML = `
+        <div class="dlg-head">
+          <h3 class="serif gold" style="margin:0">Select Month &amp; Year</h3>
+          <button type="button" class="xbtn" data-close="tableDialog">✕</button>
+        </div>
+        <div class="split-line" style="justify-content:center;gap:14px">
+          <button type="button" class="btn btn-sm" id="lmpPrevYr">‹ ${pickYear - 1}</button>
+          <strong class="serif gold-hi" style="font-size:22px;min-width:68px;text-align:center">${pickYear}</strong>
+          <button type="button" class="btn btn-sm" id="lmpNextYr">${pickYear + 1} ›</button>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">
+          ${monthNames.map((mn, i) => {
+            const mNum = i + 1;
+            const active = mNum === pickMonth;
+            return `<button type="button" class="btn btn-sm ${active ? 'btn-gold' : ''}" data-lmp-m="${mNum}">${mn}</button>`;
+          }).join('')}
+        </div>
+        <div class="dlg-foot" style="justify-content:space-between">
+          <button type="button" class="btn btn-info btn-sm" id="lmpThisMo">Current Month</button>
+          <div style="display:flex;gap:8px">
+            <button type="button" class="btn" data-close="tableDialog">Cancel</button>
+            <button type="button" class="btn btn-gold" id="lmpApply">Show ${monthNames[pickMonth - 1]} ${pickYear}</button>
+          </div>
+        </div>
+      `;
+      body.querySelectorAll('[data-close]').forEach((b) => b.onclick = () => $(b.dataset.close).close());
+      body.querySelector('#lmpPrevYr').onclick = () => { pickYear -= 1; draw(); };
+      body.querySelector('#lmpNextYr').onclick = () => { pickYear += 1; draw(); };
+      body.querySelectorAll('[data-lmp-m]').forEach((b) => b.onclick = () => { pickMonth = Number(b.dataset.lmpM); draw(); });
+      body.querySelector('#lmpThisMo').onclick = () => {
+        ledYearSel = Number(curYm.slice(0, 4));
+        ledMonthSel = curYm;
+        ledDateSel = '';
+        ledScope = 'month';
+        $('tableDialog').close();
+        renderLedger();
+      };
+      body.querySelector('#lmpApply').onclick = () => {
+        ledYearSel = pickYear;
+        ledMonthSel = `${pickYear}-${String(pickMonth).padStart(2, '0')}`;
+        ledDateSel = '';
+        ledScope = 'month';
+        $('tableDialog').close();
+        renderLedger();
+      };
+    };
+    draw();
+    if (!$('tableDialog').open) $('tableDialog').showModal();
+  }
+
+  function last5DaysIst() {
+    const out = [];
+    const now = new Date();
+    const fmtIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' });
+    const fmtLbl = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short' });
+    const fmtWd = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short' });
+    for (let i = 0; i < 5; i++) {
+      const d = new Date(now.getTime() - i * 86400000);
+      const iso = fmtIso.format(d);
+      const label = i === 0 ? 'Today' : (i === 1 ? 'Yesterday' : fmtLbl.format(d));
+      out.push({ iso, label, wd: fmtWd.format(d) });
+    }
+    return out;
+  }
+
+  function renderLedger() {
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const curYm = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7);
+    if (!ledMonthSel) ledMonthSel = curYm;
+    const activeY = Number(ledMonthSel.slice(0, 4)) || ledYearSel;
+    const activeM = Number(ledMonthSel.slice(5, 7)) || 1;
+    const activeMonthLbl = `${monthNames[activeM - 1]} ${activeY}`;
+    const daysInActiveM = new Date(activeY, activeM, 0).getDate();
+
+    const allSorted = [...state.bills].sort((a, b) => a.billNumber - b.billNumber);
+    const staffOpts = [...new Set(allSorted.map((b) => b.staffName).filter(Boolean))].sort();
     const term = ledSearch.trim().toLowerCase();
 
-    const filtered = inWin.filter((b) => {
+    const last5 = last5DaysIst();
+    const allPaidNet = allSorted.filter((b) => b.status === 'paid').reduce((a, b) => a + b.grandTotal, 0);
+    const monthBills = allSorted.filter((b) => istDateIso(b.settledAtMs).startsWith(ledMonthSel + '-'));
+    const monthPaidNet = monthBills.filter((b) => b.status === 'paid').reduce((a, b) => a + b.grandTotal, 0);
+
+    const filtered = allSorted.filter((b) => {
       const iso = istDateIso(b.settledAtMs);
-      if (ledDateSel && iso !== ledDateSel) return false;
-      if (!ledDateSel && ledMonthSel && !iso.startsWith(ledMonthSel + '-')) return false;
+      if (ledScope === 'date' && ledDateSel && iso !== ledDateSel) return false;
+      if (ledScope === 'month' && !iso.startsWith(ledMonthSel + '-')) return false;
       if (ledMode !== 'all' && b.paymentMode !== ledMode) return false;
       if (ledStaff !== 'all' && b.staffName !== ledStaff) return false;
       if (term) {
@@ -2114,34 +2402,28 @@
     const paidRows = filtered.filter((b) => b.status === 'paid');
     const cashTot = paidRows.reduce((a, b) => a + (b.paymentMode === 'Split' ? b.cashPaid : b.paymentMode === 'Cash' ? b.grandTotal : 0), 0);
     const upiTot = paidRows.reduce((a, b) => a + (b.paymentMode === 'Split' ? b.upiPaid : b.paymentMode === 'UPI' ? b.grandTotal : 0), 0);
-    const winNet = inWin.filter((b) => b.status === 'paid').reduce((a, b) => a + b.grandTotal, 0);
-    const csvUrl = `/api/pos/ledger/csv?year=${ledYearSel}&month=${encodeURIComponent(ledMonthSel)}&date=${encodeURIComponent(ledDateSel)}`;
+    const csvUrl = `/api/pos/ledger/csv?year=${ledScope === 'all' ? '' : activeY}&month=${encodeURIComponent(ledScope === 'month' ? ledMonthSel : '')}&date=${encodeURIComponent(ledScope === 'date' ? ledDateSel : '')}`;
 
     const el = $('tab-ledger');
     el.innerHTML = `<div class="stack">
       <div class="card card-hi stack">
         <div class="split-line">
           <div>
-            <div class="serif gold" style="font-size:21px">Yearly Bill Ledger — ${yearStr} (${yearDays} Days)</div>
-            <div class="small muted">Exact calendar year (Jan 1 – Dec 31${isLeap ? ', Leap Year' : ''}) · Click any month or jump to a specific date</div>
+            <div class="serif gold" style="font-size:21px">Bill Ledger — ${ledScope === 'all' ? 'All Time' : ledScope === 'date' ? esc(ledDateSel) : `${activeMonthLbl} (${daysInActiveM} Days)`}</div>
+            <div class="small muted">Tap <strong>${activeMonthLbl} ▾</strong> to pick any month &amp; year, or select one of the last 5 days</div>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <button class="btn btn-sm" id="ledPrevYrBtn">‹ ${ledYearSel - 1}</button>
-            <strong class="gold-hi" style="min-width:52px;text-align:center">${yearStr}</strong>
-            <button class="btn btn-sm" id="ledNextYrBtn">${ledYearSel + 1} ›</button>
-            <input id="ledDatePick" type="date" value="${esc(ledDateSel)}" style="width:auto;padding:6px 8px" title="Jump to any exact date" />
+            <input id="ledDatePick" type="date" value="${esc(ledScope === 'date' ? ledDateSel : '')}" style="width:auto;padding:6px 8px" title="Jump to any exact date" />
             <a class="btn btn-gold btn-sm" style="text-decoration:none" href="${csvUrl}">Export CSV</a>
           </div>
         </div>
         <div class="day-strip">
-          <button class="day-chip ${ledMonthSel === '' && ledDateSel === '' ? 'active' : ''}" data-lm-ym=""><div class="d-lbl">ALL ${yearStr}</div><div class="d-amt">${inr(winNet)}</div><div class="d-sub">${inWin.length} bills</div></button>
-          ${monthNames.map((mn, idx) => {
-            const mm = String(idx + 1).padStart(2, '0');
-            const ym = `${yearStr}-${mm}`;
-            const daysInM = new Date(ledYearSel, idx + 1, 0).getDate();
-            const mb = inWin.filter((b) => istDateIso(b.settledAtMs).startsWith(ym + '-'));
-            const mNet = mb.filter((x) => x.status === 'paid').reduce((a, x) => a + x.grandTotal, 0);
-            return `<button class="day-chip ${ledMonthSel === ym && !ledDateSel ? 'active' : ''}" data-lm-ym="${ym}"><div class="d-lbl">${mn.toUpperCase()} (${daysInM}d)</div><div class="d-amt">${inr(mNet)}</div><div class="d-sub">${mb.length} bills</div></button>`;
+          <button class="day-chip ${ledScope === 'all' ? 'active' : ''}" id="ledAllChip"><div class="d-lbl">ALL</div><div class="d-amt">${inr(allPaidNet)}</div><div class="d-sub">${allSorted.length} bills</div></button>
+          <button class="day-chip ${ledScope === 'month' ? 'active' : ''}" id="ledCurMoChip" title="Click to select month &amp; year"><div class="d-lbl">${activeMonthLbl.toUpperCase()} ▾</div><div class="d-amt">${inr(monthPaidNet)}</div><div class="d-sub">${monthBills.length} bills</div></button>
+          ${last5.map((d) => {
+            const dbills = allSorted.filter((b) => istDateIso(b.settledAtMs) === d.iso);
+            const dNet = dbills.filter((x) => x.status === 'paid').reduce((a, x) => a + x.grandTotal, 0);
+            return `<button class="day-chip ${ledScope === 'date' && ledDateSel === d.iso ? 'active' : ''}" data-ld-iso="${d.iso}"><div class="d-lbl">${d.label.toUpperCase()}</div><div class="d-amt">${inr(dNet)}</div><div class="d-sub">${dbills.length} bills · ${d.wd}</div></button>`;
           }).join('')}
         </div>
         <div class="kpi-row">
@@ -2178,13 +2460,17 @@
       </tbody></table></div>
     </div>`;
 
-    el.querySelector('#ledPrevYrBtn')?.addEventListener('click', () => { ledYearSel -= 1; ledMonthSel = ''; ledDateSel = ''; renderLedger(); });
-    el.querySelector('#ledNextYrBtn')?.addEventListener('click', () => { ledYearSel += 1; ledMonthSel = ''; ledDateSel = ''; renderLedger(); });
-    el.querySelectorAll('[data-lm-ym]').forEach((b) => b.onclick = () => { ledMonthSel = b.dataset.lmYm; ledDateSel = ''; renderLedger(); });
+    el.querySelector('#ledAllChip')?.addEventListener('click', () => { ledScope = 'all'; ledDateSel = ''; renderLedger(); });
+    el.querySelector('#ledCurMoChip')?.addEventListener('click', () => openLedgerMonthPicker());
+    el.querySelectorAll('[data-ld-iso]').forEach((b) => b.onclick = () => { ledScope = 'date'; ledDateSel = b.dataset.ldIso; renderLedger(); });
     el.querySelector('#ledDatePick')?.addEventListener('change', (e) => {
       const val = e.target.value || '';
-      ledDateSel = val;
-      if (val.length >= 7) { ledYearSel = Number(val.slice(0, 4)) || ledYearSel; ledMonthSel = val.slice(0, 7); }
+      if (!val) { ledScope = 'all'; ledDateSel = ''; }
+      else {
+        ledScope = 'date';
+        ledDateSel = val;
+        if (val.length >= 7) { ledYearSel = Number(val.slice(0, 4)) || ledYearSel; ledMonthSel = val.slice(0, 7); }
+      }
       renderLedger();
     });
     el.querySelectorAll('[data-lm]').forEach((b) => b.onclick = () => { ledMode = b.dataset.lm; renderLedger(); });
@@ -3360,7 +3646,7 @@
 
     $('custPhone').oninput = (e) => { draft.custPhone = e.target.value; };
     $('custName').oninput = (e) => { draft.custName = e.target.value; };
-    $('custGuests').oninput = (e) => { draft.guests = Math.max(1, Number(e.target.value) || 1); };
+    if ($('custGuests')) $('custGuests').oninput = (e) => { draft.guests = Math.max(1, Number(e.target.value) || 1); };
     $('discVal').oninput = (e) => { draft.discVal = e.target.value; renderBilling(); };
     $('discTypeBtn').onclick = () => { draft.discType = draft.discType === 'flat' ? 'percent' : 'flat'; renderBilling(); };
     $('gstToggleBtn').onclick = () => { draft.applyGst = !draft.applyGst; renderBilling(); };
@@ -3378,7 +3664,8 @@
         }
       } catch (e) { toast(e.message); }
     };
-    $('printEstBtn').onclick = async () => { try { const o = await saveDraftOrder(true); if (o) printJob('estimate', o.id, false, false); } catch (e) { toast(e.message); } };
+    $('printEstBtn').onclick = async () => { try { const o = await saveDraftOrder(true); if (o) printJob('estimate', o.id, false, false, null, false); } catch (e) { toast(e.message); } };
+    $('printEstQrBtn')?.addEventListener('click', async () => { try { const o = await saveDraftOrder(true); if (o) printJob('estimate', o.id, false, false, null, true); } catch (e) { toast(e.message); } };
     $('previewEstBtn').onclick = async () => { try { const o = await saveDraftOrder(true); if (o) printJob('estimate', o.id, true, false); } catch (e) { toast(e.message); } };
     $('showQrBtn').onclick = () => {
       const t = calcTotals(draft.items, draft.discVal, draft.discType, draft.applyGst).grand;
@@ -3387,24 +3674,8 @@
     };
     $('moveOrderBtn').onclick = async () => {
       if (!draft.items.length) { toast('No order to move'); return; }
-      await saveDraftOrder(true);
-      const opts = state.spaces.filter((s) => s.id !== draft.spaceId && (s.type === 'parcel' ||
-        (isGroupable(s) && !state.activeOrders.some((o) => (o.linkedSpaceIds || []).includes(s.id)) && state.activeOrders.filter((o) => o.spaceId === s.id && !(o.linkedSpaceIds || []).length).length < 4) ||
-        !state.activeOrders.some((o) => o.spaceId === s.id || (o.linkedSpaceIds || []).includes(s.id))));
-      const body = $('moveDialogBody');
-      body.innerHTML = `<div class="dlg-head"><h3 class="serif gold">Move Bill To…</h3><button class="xbtn" data-close="moveDialog">✕</button></div>` +
-        (opts.length ? opts.map((s) => `<button class="seat-row" data-mv="${esc(s.id)}"><strong>${esc(s.name)}</strong><span class="small muted">${esc(s.type)}</span></button>`).join('') : '<div class="muted">No available tables/cabins.</div>');
-      body.querySelectorAll('[data-close]').forEach((b) => b.onclick = () => $(b.dataset.close).close());
-      body.querySelectorAll('[data-mv]').forEach((b) => b.onclick = async () => {
-        try {
-          const res = await api('/api/pos/orders/transfer', { method: 'POST', body: JSON.stringify({ orderId: draft.orderId, targetSpaceId: b.dataset.mv }) });
-          $('moveDialog').close();
-          await loadBootstrap(true);
-          openOrder(res.order);
-          toast(`Moved to ${res.order.spaceName}`);
-        } catch (e) { toast(e.message); }
-      });
-      $('moveDialog').showModal();
+      const saved = await saveDraftOrder(true);
+      if (saved) openMoveDialogForOrder(saved);
     };
     $('openSettleBtn').onclick = () => openSettleDialog().catch((e) => toast(e.message));
     $('clearOrderBtn').onclick = async () => {

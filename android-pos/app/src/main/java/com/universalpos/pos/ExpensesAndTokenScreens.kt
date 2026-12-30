@@ -797,11 +797,18 @@ fun TokenComposerDialog(vm: PosViewModel, onDismiss: () -> Unit) {
     var paymentMode by remember { mutableStateOf("Cash") }
     var applyGst by remember { mutableStateOf(false) }
     var showCustomDrink by remember { mutableStateOf(false) }
+    var manualQtyTarget by remember { mutableStateOf<Triple<String, Int, (Int) -> Unit>?>(null) }
 
     val totals = BillingCalc.compute(items, 0.0, "flat", applyGst, db.settings)
-    val filteredMenu = remember(db.menuItems, search) {
+    val selectedTokIds = remember(items) {
+        items.asSequence().filter { it.quantity > 0 }.map { it.menuItemId }.toSet()
+    }
+    val filteredMenu = remember(db.menuItems, search, selectedTokIds) {
         val q = search.trim().lowercase()
-        db.menuItems.filter { it.available && (q.isEmpty() || it.name.lowercase().contains(q)) }.take(18)
+        db.menuItems
+            .filter { it.available && (q.isEmpty() || it.name.lowercase().contains(q)) }
+            .sortedByDescending { it.id in selectedTokIds }
+            .take(30)
     }
 
     val upiBmp = remember(db.settings.upiId, totals.grandTotal, paymentMode) {
@@ -824,6 +831,18 @@ fun TokenComposerDialog(vm: PosViewModel, onDismiss: () -> Unit) {
         items = cur
     }
 
+    fun setExact(m: MenuItem, v: MenuVariant, exactQty: Int) {
+        val clamped = exactQty.coerceIn(0, 999)
+        val cur = items.toMutableList()
+        val idx = cur.indexOfFirst { it.menuItemId == m.id && it.variantLabel == v.label && it.unitPrice == v.price }
+        if (idx >= 0) {
+            if (clamped <= 0) cur.removeAt(idx) else cur[idx] = cur[idx].copy(quantity = clamped)
+        } else if (clamped > 0) {
+            cur.add(OrderLineItem(PosRepository.shortId(), m.id, m.name, v.label, m.diet, v.price, clamped))
+        }
+        items = cur
+    }
+
     Dialog(onDismissRequest = onDismiss) {
         Card(
             colors = CardDefaults.cardColors(containerColor = BmColors.BgCard),
@@ -833,7 +852,7 @@ fun TokenComposerDialog(vm: PosViewModel, onDismiss: () -> Unit) {
         ) {
             Column(Modifier.padding(14.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("New Prepaid Token", color = BmColors.Warn, fontFamily = FontFamily.Serif, fontSize = 21.sp)
-                Text("Prints ONLY Token # (PREPAID), dish, time & phone/name (NO hotel name).", color = BmColors.TextSecondary, fontSize = 10.5.sp)
+                Text("Check/uncheck items, tap any qty to type manually. Prints restaurant name, Token # (PREPAID), dish, time & phone/name.", color = BmColors.TextSecondary, fontSize = 10.5.sp)
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
@@ -851,26 +870,82 @@ fun TokenComposerDialog(vm: PosViewModel, onDismiss: () -> Unit) {
                     ) { Text("+ Drink", color = BmColors.Gold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
                 }
 
-                // Quick pick dish list
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val cur = items.toMutableList()
+                            filteredMenu.forEach { m ->
+                                if (cur.none { it.menuItemId == m.id } && m.variants.isNotEmpty()) {
+                                    val v = m.variants.first()
+                                    cur.add(OrderLineItem(PosRepository.shortId(), m.id, m.name, v.label, m.diet, v.price, 1))
+                                }
+                            }
+                            items = cur
+                        },
+                        modifier = Modifier.weight(1f).height(34.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        border = BorderStroke(1.dp, BmColors.GoldBorder)
+                    ) { Text("Select All (${filteredMenu.size})", color = BmColors.Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                    OutlinedButton(
+                        onClick = { items = emptyList() },
+                        modifier = Modifier.weight(0.8f).height(34.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        border = BorderStroke(1.dp, BmColors.Danger.copy(0.6f))
+                    ) { Text("Clear All", color = BmColors.Danger, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     filteredMenu.forEach { m ->
-                        Surface(color = BmColors.BgDeep, border = BorderStroke(1.dp, BmColors.GoldBorder), shape = RoundedCornerShape(8.dp)) {
+                        val isChecked = items.any { it.menuItemId == m.id && it.quantity > 0 }
+                        Surface(
+                            color = if (isChecked) BmColors.BgCardSelected else BmColors.BgDeep,
+                            border = BorderStroke(if (isChecked) 1.3.dp else 1.dp, if (isChecked) BmColors.Warn else BmColors.GoldBorder),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
                             Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                                Modifier.fillMaxWidth().padding(start = 2.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    Modifier.weight(1f).clickable {
+                                        if (isChecked) {
+                                            items = items.filterNot { it.menuItemId == m.id }
+                                        } else if (m.variants.isNotEmpty()) {
+                                            bump(m, m.variants.first(), +1)
+                                        }
+                                    },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Checkbox(
+                                        checked = isChecked,
+                                        onCheckedChange = { on ->
+                                            if (on) {
+                                                if (!isChecked && m.variants.isNotEmpty()) bump(m, m.variants.first(), +1)
+                                            } else {
+                                                items = items.filterNot { it.menuItemId == m.id }
+                                            }
+                                        },
+                                        colors = CheckboxDefaults.colors(checkedColor = BmColors.Warn, checkmarkColor = BmColors.TextDark),
+                                        modifier = Modifier.size(34.dp)
+                                    )
                                     DietDot(m.diet)
                                     Text(m.name, color = BmColors.TextPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     m.variants.take(2).forEach { v ->
-                                        val qty = items.firstOrNull { it.menuItemId == m.id && it.variantLabel == v.label }?.quantity ?: 0
+                                        val qty = items.firstOrNull { it.menuItemId == m.id && it.variantLabel == v.label && it.unitPrice == v.price }?.quantity ?: 0
                                         Surface(
                                             color = if (qty > 0) BmColors.Gold else BmColors.GoldSoft,
                                             shape = RoundedCornerShape(5.dp),
-                                            modifier = Modifier.clickable { bump(m, v, +1) }
+                                            modifier = Modifier.clickable {
+                                                if (qty > 0) {
+                                                    manualQtyTarget = Triple(m.name, qty) { newQ -> setExact(m, v, newQ) }
+                                                } else {
+                                                    bump(m, v, +1)
+                                                }
+                                            }
                                         ) {
                                             Text(
                                                 (if (qty > 0) "${qty}× " else "") + (if (v.label == "Regular") "₹${v.price.toInt()}" else "${v.label} ₹${v.price.toInt()}"),
@@ -891,19 +966,33 @@ fun TokenComposerDialog(vm: PosViewModel, onDismiss: () -> Unit) {
                     HorizontalDivider(color = BmColors.GoldBorder)
                     items.forEach { l ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("${l.quantity}× ${l.name}" + if (l.variantLabel != "Regular" && l.variantLabel != "Beverage") " (${l.variantLabel})" else "", color = BmColors.TextPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Surface(
+                                    color = BmColors.GoldSoft,
+                                    border = BorderStroke(1.dp, BmColors.GoldBorderStrong),
+                                    shape = RoundedCornerShape(5.dp),
+                                    modifier = Modifier.clickable {
+                                        manualQtyTarget = Triple(l.name, l.quantity) { newQ ->
+                                            val cur = items.toMutableList()
+                                            val i = cur.indexOfFirst { it.lineId == l.lineId }
+                                            if (i >= 0) {
+                                                if (newQ <= 0) cur.removeAt(i) else cur[i] = cur[i].copy(quantity = newQ.coerceAtMost(999))
+                                                items = cur
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Text("${l.quantity}×", color = BmColors.Warn, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                }
+                                Text(l.name + if (l.variantLabel != "Regular" && l.variantLabel != "Beverage") " (${l.variantLabel})" else "", color = BmColors.TextPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(BillingCalc.inr(l.unitPrice * l.quantity), color = BmColors.GoldBright, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 Text(
-                                    "−",
-                                    color = BmColors.Danger, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold,
+                                    "✕",
+                                    color = BmColors.Danger, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold,
                                     modifier = Modifier.clickable {
-                                        val cur = items.toMutableList()
-                                        val i = cur.indexOfFirst { it.lineId == l.lineId }
-                                        if (i >= 0) {
-                                            if (cur[i].quantity <= 1) cur.removeAt(i) else cur[i] = cur[i].copy(quantity = cur[i].quantity - 1)
-                                            items = cur
-                                        }
+                                        items = items.filterNot { it.lineId == l.lineId }
                                     }.padding(horizontal = 4.dp)
                                 )
                             }
@@ -914,8 +1003,8 @@ fun TokenComposerDialog(vm: PosViewModel, onDismiss: () -> Unit) {
                 HorizontalDivider(color = BmColors.GoldBorder)
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(custPhone, { custPhone = it }, label = { Text("Phone (Opt)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.weight(1f), colors = bmFieldColors())
-                    OutlinedTextField(custName, { custName = it }, label = { Text("Name (Opt)") }, singleLine = true, modifier = Modifier.weight(1f), colors = bmFieldColors())
+                    OutlinedTextField(custName, { custName = it }, label = { Text("Customer Name (Opt)") }, singleLine = true, modifier = Modifier.weight(1f), colors = bmFieldColors())
+                    OutlinedTextField(custPhone, { custPhone = it }, label = { Text("Mobile No. (Opt)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.weight(1f), colors = bmFieldColors())
                 }
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -983,6 +1072,18 @@ fun TokenComposerDialog(vm: PosViewModel, onDismiss: () -> Unit) {
                     items = cur
                     showCustomDrink = false
                 }
+            }
+        )
+    }
+
+    manualQtyTarget?.let { (label, curQty, onSet) ->
+        ManualQtyDialog(
+            itemName = label,
+            currentQty = curQty,
+            onDismiss = { manualQtyTarget = null },
+            onConfirm = { newQ ->
+                onSet(newQ)
+                manualQtyTarget = null
             }
         )
     }

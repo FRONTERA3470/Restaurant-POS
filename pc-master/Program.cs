@@ -1299,6 +1299,26 @@ app.MapPost("/api/pos/orders/{id}/payment-status", async (string id, OrderPaymen
     return updated is null ? Results.NotFound(new { error = "Order not found." }) : Results.Ok(new { ok = true, order = updated });
 });
 
+app.MapPost("/api/pos/orders/{id}/customer", async (string id, CustomerInfoRequest req, DataStore db) =>
+{
+    var cleanName = (req.CustomerName ?? "").Trim();
+    var cleanPhone = (req.CustomerPhone ?? "").Trim();
+    var updated = await db.WriteAsync<OrderRecord?>(d =>
+    {
+        var ord = d.ActiveOrders.FirstOrDefault(o => o.Id == id);
+        if (ord is null) return null;
+        ord.CustomerName = cleanName;
+        ord.CustomerPhone = cleanPhone;
+        if (ord.OrderType == "parcel" || ord.SpaceId == "PARCEL")
+        {
+            ord.SpaceName = string.IsNullOrEmpty(cleanName) ? $"Parcel #{ord.TokenNumber}" : $"Parcel · {cleanName}";
+        }
+        ord.UpdatedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        return ord;
+    });
+    return updated is null ? Results.NotFound(new { error = "Order not found." }) : Results.Ok(new { ok = true, order = updated });
+});
+
 app.MapPost("/api/pos/orders/clear", async (JsonElement body, DataStore db) =>
 {
     var id = body.TryGetProperty("orderId", out var oid) ? oid.GetString() : null;
@@ -1548,8 +1568,8 @@ app.MapPost("/api/pos/print", async (PrintJobRequest req, DataStore db) =>
             return (Order: ord, Settings: d.Settings);
         });
         if (data.Order is null) return Results.NotFound(new { error = "Order not found." });
-        var (raw, prev) = EscPosPrinter.BuildProformaFromOrder(data.Order, data.Settings);
-        var pr = dry ? new PrintResult(true, "preview", "Preview", "Estimate preview.", prev, raw.Length)
+        var (raw, prev) = EscPosPrinter.BuildProformaFromOrder(data.Order, data.Settings, includeQr: req.IncludeQr == true);
+        var pr = dry ? new PrintResult(true, "preview", "Preview", req.IncludeQr == true ? "Estimate + QR preview." : "Estimate preview.", prev, raw.Length)
                      : EscPosPrinter.SendBytes(raw, prev, EffectivePrinter(data.Settings.Printer, req.ModeOverride), $"EST-{data.Order.TokenNumber}");
         return Results.Ok(pr);
     }
@@ -1559,7 +1579,7 @@ app.MapPost("/api/pos/print", async (PrintJobRequest req, DataStore db) =>
         if (data.Bill is null) return Results.NotFound(new { error = "Bill not found." });
         var (raw, prev) = kind == "token"
             ? EscPosPrinter.BuildPrepaidTokenSlip(data.Bill.TokenNumber, data.Bill.Items, data.Bill.CustomerPhone, data.Bill.CustomerName, data.Bill.SettledAtMs, data.Settings)
-            : EscPosPrinter.BuildBillSlip(data.Bill, data.Settings, isProforma: false);
+            : EscPosPrinter.BuildBillSlip(data.Bill, data.Settings, isProforma: false, includeQr: req.IncludeQr == true);
         var pr = dry ? new PrintResult(true, "preview", "Preview", "Slip preview.", prev, raw.Length)
                      : EscPosPrinter.SendBytes(raw, prev, EffectivePrinter(data.Settings.Printer, req.ModeOverride), kind == "token" ? $"Token-{data.Bill.TokenNumber}" : $"Bill-{data.Bill.InvoiceNo}");
         return Results.Ok(pr);
@@ -1577,6 +1597,22 @@ app.MapPost("/api/pos/bills/{id}/token-status", async (string id, TokenStatusReq
         var b = d.Bills.FirstOrDefault(x => x.Id == id);
         if (b is null || b.OrderType != "token") return null;
         b.TokenStatus = clean;
+        b.TokenStatusUpdatedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        return b;
+    });
+    return updated is null ? Results.NotFound(new { error = "Token not found." }) : Results.Ok(new { ok = true, bill = updated });
+});
+
+app.MapPost("/api/pos/bills/{id}/customer", async (string id, CustomerInfoRequest req, DataStore db) =>
+{
+    var cleanName = (req.CustomerName ?? "").Trim();
+    var cleanPhone = (req.CustomerPhone ?? "").Trim();
+    var updated = await db.WriteAsync<BillRecord?>(d =>
+    {
+        var b = d.Bills.FirstOrDefault(x => x.Id == id);
+        if (b is null || b.OrderType != "token") return null;
+        b.CustomerName = cleanName;
+        b.CustomerPhone = cleanPhone;
         b.TokenStatusUpdatedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         return b;
     });

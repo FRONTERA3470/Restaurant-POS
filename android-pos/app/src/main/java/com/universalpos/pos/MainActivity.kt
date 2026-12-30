@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -870,6 +871,7 @@ fun FloorScreen(vm: PosViewModel) {
     val parcels = db.activeOrders.filter { it.orderType == "parcel" }
     val allOpen = db.activeOrders.sortedByDescending { it.updatedAtMs }
     var showRunningPicker by remember { mutableStateOf(false) }
+    var editCustTarget by remember { mutableStateOf<Triple<String, Pair<String, String>, (String, String) -> Unit>?>(null) }
     var tablesExpanded by remember { mutableStateOf(true) }
     var cabinsExpanded by remember { mutableStateOf(true) }
     var outdoorExpanded by remember { mutableStateOf(true) }
@@ -1111,19 +1113,37 @@ fun FloorScreen(vm: PosViewModel) {
             item {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     todayTokens.forEach { tok ->
+                        val tokWho = listOf(tok.customerName, tok.customerPhone).filter { it.isNotBlank() }.joinToString(" · ")
                         Surface(
                             color = BmColors.BgCard,
                             border = BorderStroke(1.dp, BmColors.Warn.copy(0.65f)),
                             shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.widthIn(min = 132.dp).clickable { vm.previewPastToken(tok) }
+                            modifier = Modifier.widthIn(min = 148.dp).clickable { vm.previewPastToken(tok) }
                         ) {
-                            Column(Modifier.padding(9.dp)) {
+                            Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text("TOKEN #${tok.tokenNumber} · PREPAID", color = BmColors.Warn, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 Text(BillingCalc.inr(tok.grandTotal), color = BmColors.GoldBright, fontFamily = FontFamily.Serif, fontSize = 16.sp)
                                 Text(
-                                    (tok.customerPhone.ifBlank { tok.customerName }).ifBlank { IstTime.timeShort(tok.settledAtMs) },
+                                    tokWho.ifBlank { IstTime.timeShort(tok.settledAtMs) },
                                     color = BmColors.TextSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
+                                Surface(
+                                    color = BmColors.BgDeep,
+                                    border = BorderStroke(1.dp, BmColors.GoldBorder),
+                                    shape = RoundedCornerShape(5.dp),
+                                    modifier = Modifier.padding(top = 2.dp).clickable {
+                                        editCustTarget = Triple(
+                                            "Token #${tok.tokenNumber} — Customer",
+                                            tok.customerName to tok.customerPhone
+                                        ) { nm, ph -> vm.updateBillCustomer(tok.id, nm, ph) }
+                                    }
+                                ) {
+                                    Text(
+                                        if (tokWho.isBlank()) "+ Name / No." else "Edit Name / No.",
+                                        color = BmColors.Gold, fontSize = 9.5.sp, fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1133,21 +1153,78 @@ fun FloorScreen(vm: PosViewModel) {
 
         items(parcels, key = { it.id }) { ord ->
             val t = BillingCalc.compute(ord.items, ord.discountValue, ord.discountType, ord.applyGst, db.settings)
+            val isPaidParcel = ord.paymentStatus == "paid"
+            val pWho = listOf(ord.customerName, ord.customerPhone).filter { it.isNotBlank() }.joinToString(" · ")
             Card(
                 colors = CardDefaults.cardColors(containerColor = BmColors.BgCardSelected),
-                border = BorderStroke(1.2.dp, if (ord.status == "running") Color(0xFFFF9C42) else BmColors.Warn),
+                border = BorderStroke(1.2.dp, if (isPaidParcel) BmColors.Ok else if (ord.status == "running") Color(0xFFFF9C42) else BmColors.Warn),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth().clickable { vm.openOrder(ord) }
             ) {
-                Row(Modifier.padding(12.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(ord.customerName.ifBlank { "Parcel #${ord.tokenNumber}" }, color = BmColors.TextPrimary, fontWeight = FontWeight.Bold)
-                        Text(
-                            (if (ord.status == "running") "● (Running) · " else "") + "${ord.items.sumOf { it.quantity }} item(s) · ${IstTime.elapsed(ord.createdAtMs)}",
-                            color = if (ord.status == "running") Color(0xFFFFBA75) else BmColors.TextSecondary, fontSize = 12.sp
-                        )
+                Column(Modifier.padding(12.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(ord.customerName.ifBlank { "Parcel #${ord.tokenNumber}" }, color = BmColors.TextPrimary, fontWeight = FontWeight.Bold)
+                            if (pWho.isNotBlank()) {
+                                Text(pWho, color = BmColors.Info, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text(
+                                (if (ord.status == "running") "● (Running) · " else "") + "${ord.items.sumOf { it.quantity }} item(s) · ${IstTime.elapsed(ord.createdAtMs)}",
+                                color = if (ord.status == "running") Color(0xFFFFBA75) else BmColors.TextSecondary, fontSize = 12.sp
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Surface(
+                                color = if (isPaidParcel) Color(0x2834C38F) else Color(0x28F1B44C),
+                                border = BorderStroke(1.dp, if (isPaidParcel) BmColors.Ok else BmColors.Warn),
+                                shape = RoundedCornerShape(4.dp)
+                            ) {
+                                Text(
+                                    if (isPaidParcel) "✓ PAID PARCEL" else "PAY ON DELIVERY",
+                                    color = if (isPaidParcel) BmColors.Ok else BmColors.Warn,
+                                    fontSize = 9.sp, fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            Text(BillingCalc.inr(t.grandTotal), color = BmColors.GoldBright, fontFamily = FontFamily.Serif, fontSize = 20.sp)
+                        }
                     }
-                    Text(BillingCalc.inr(t.grandTotal), color = BmColors.GoldBright, fontFamily = FontFamily.Serif, fontSize = 20.sp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            color = if (isPaidParcel) BmColors.Ok else BmColors.BgDeep,
+                            border = BorderStroke(1.dp, if (isPaidParcel) BmColors.Ok else BmColors.GoldBorder),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.weight(1f).clickable { vm.setOrderPaymentStatus(ord.id, "paid") }
+                        ) {
+                            Text("✓ Paid Parcel", color = if (isPaidParcel) BmColors.TextDark else BmColors.Ok, fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center, maxLines = 1, softWrap = false, modifier = Modifier.padding(vertical = 6.dp))
+                        }
+                        Surface(
+                            color = if (!isPaidParcel) BmColors.Warn else BmColors.BgDeep,
+                            border = BorderStroke(1.dp, if (!isPaidParcel) BmColors.Warn else BmColors.GoldBorder),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.weight(1f).clickable { vm.setOrderPaymentStatus(ord.id, "cod") }
+                        ) {
+                            Text("Pay on Delivery", color = if (!isPaidParcel) BmColors.TextDark else BmColors.Warn, fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center, maxLines = 1, softWrap = false, modifier = Modifier.padding(vertical = 6.dp))
+                        }
+                        Surface(
+                            color = BmColors.BgDeep,
+                            border = BorderStroke(1.dp, BmColors.GoldBorderStrong),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.clickable {
+                                editCustTarget = Triple(
+                                    "Parcel #${ord.tokenNumber} — Customer",
+                                    ord.customerName to ord.customerPhone
+                                ) { nm, ph -> vm.updateOrderCustomer(ord.id, nm, ph) }
+                            }
+                        ) {
+                            Text(
+                                if (pWho.isBlank()) "+ Name/No." else "Edit",
+                                color = BmColors.Gold, fontSize = 10.5.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 1, softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1192,6 +1269,68 @@ fun FloorScreen(vm: PosViewModel) {
             }
         }
     }
+
+    editCustTarget?.let { (title, initPair, onSave) ->
+        CustomerInfoDialog(
+            title = title,
+            initialName = initPair.first,
+            initialPhone = initPair.second,
+            onDismiss = { editCustTarget = null },
+            onSave = { nm, ph ->
+                onSave(nm, ph)
+                editCustTarget = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun CustomerInfoDialog(
+    title: String,
+    initialName: String,
+    initialPhone: String,
+    onDismiss: () -> Unit,
+    onSave: (String, String) -> Unit
+) {
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    var phone by remember(initialPhone) { mutableStateOf(initialPhone) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = BmColors.BgCard,
+        title = { Text(title, color = BmColors.Gold, fontFamily = FontFamily.Serif, fontSize = 19.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Customer Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = bmFieldColors()
+                )
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = { Text("Mobile Number") },
+                    placeholder = { Text("+91 98XXXXXXXX", color = BmColors.TextMuted) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = bmFieldColors()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(name.trim(), phone.trim()) },
+                colors = ButtonDefaults.buttonColors(containerColor = BmColors.Gold, contentColor = BmColors.TextDark)
+            ) { Text("Save", fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = BmColors.TextSecondary) }
+        }
+    )
 }
 
 @Composable
@@ -1725,11 +1864,14 @@ fun SettleDialog(vm: PosViewModel) {
     val draftItems by vm.draftItems.collectAsState()
     val discVal by vm.discVal.collectAsState()
     val discType by vm.discType.collectAsState()
+    val initPhone by vm.custPhone.collectAsState()
+    val ctx = LocalContext.current
 
     var applyGstNow by remember(initGst) { mutableStateOf(initGst) }
     val t = BillingCalc.compute(draftItems, discVal.toDoubleOrNull() ?: 0.0, discType, applyGstNow, db.settings)
 
     var mode by remember { mutableStateOf("Cash") }
+    var waPhone by remember(initPhone) { mutableStateOf(initPhone) }
     var cashGiven by remember(t.grandTotal) { mutableStateOf(t.grandTotal.toInt().toString()) }
     var spCash by remember(t.grandTotal) { mutableStateOf(t.grandTotal.toInt().toString()) }
     var spUpi by remember { mutableStateOf("0") }
@@ -1806,6 +1948,48 @@ fun SettleDialog(vm: PosViewModel) {
                         OutlinedTextField(spUpi, { spUpi = it }, label = { Text("UPI (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth(), colors = bmFieldColors())
                         OutlinedTextField(spCard, { spCard = it }, label = { Text("Card (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth(), colors = bmFieldColors())
                     }
+                }
+
+                OutlinedTextField(
+                    value = waPhone,
+                    onValueChange = { waPhone = it },
+                    label = { Text("WhatsApp Receipt Mobile (Optional)") },
+                    placeholder = { Text("+91 98XXXXXXXX", color = BmColors.TextMuted) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = bmFieldColors()
+                )
+                Button(
+                    onClick = {
+                        vm.settleOrder(
+                            mode = mode,
+                            cashTendered = cashGiven.toDoubleOrNull() ?: 0.0,
+                            spCash = spCash.toDoubleOrNull() ?: 0.0,
+                            spUpi = spUpi.toDoubleOrNull() ?: 0.0,
+                            spCard = spCard.toDoubleOrNull() ?: 0.0,
+                            shouldPrint = false,
+                            applyGstOverride = applyGstNow,
+                            customerPhoneOverride = waPhone.trim(),
+                            onSettled = { bill, settings ->
+                                val url = EscPosFormatter.buildWhatsAppBillUrl(bill, settings, waPhone.trim())
+                                try {
+                                    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                                    intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    ctx.startActivity(intent)
+                                } catch (_: Exception) {
+                                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("Receipt URL", url))
+                                    android.widget.Toast.makeText(ctx, "WhatsApp not found — receipt link copied!", android.widget.Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366), contentColor = Color(0xFF05210F))
+                ) {
+                    Text("Settle & Send WhatsApp Receipt", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
 
                 // Direct 1-tap Settle (No Print) OR Settle & Print Bill!

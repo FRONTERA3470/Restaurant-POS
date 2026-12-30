@@ -57,13 +57,13 @@ fun BillingScreen(vm: PosViewModel) {
     val curSpaceId by vm.curSpaceId.collectAsState()
     val curOrderId by vm.curOrderId.collectAsState()
     val curOrderStatus by vm.curOrderStatus.collectAsState()
+    val curPaymentStatus by vm.curPaymentStatus.collectAsState()
     val curOrderToken by vm.curOrderToken.collectAsState()
     val curOrderCreatedMs by vm.curOrderCreatedMs.collectAsState()
     val linkedSpaceIds by vm.curLinkedSpaceIds.collectAsState()
     val draftItems by vm.draftItems.collectAsState()
     val custName by vm.custName.collectAsState()
     val custPhone by vm.custPhone.collectAsState()
-    val guests by vm.guests.collectAsState()
     val discVal by vm.discVal.collectAsState()
     val discType by vm.discType.collectAsState()
     val applyGst by vm.applyGst.collectAsState()
@@ -77,6 +77,7 @@ fun BillingScreen(vm: PosViewModel) {
     var showMoveDlg by remember { mutableStateOf(false) }
     var showCustomDrink by remember { mutableStateOf(false) }
     var showCancelConfirm by remember { mutableStateOf(false) }
+    var manualQtyTarget by remember { mutableStateOf<Triple<String, Int, (Int) -> Unit>?>(null) }
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -101,7 +102,10 @@ fun BillingScreen(vm: PosViewModel) {
             }
         }
     }
-    val filteredItems = remember(dietMatched, search, selectedCat) {
+    val selectedMenuIds = remember(draftItems) {
+        draftItems.asSequence().filter { it.quantity > 0 }.map { it.menuItemId }.toSet()
+    }
+    val filteredItems = remember(dietMatched, search, selectedCat, selectedMenuIds) {
         val q = search.trim().lowercase()
         if (q.isEmpty() && selectedCat == "NONE") {
             emptyList()
@@ -110,7 +114,7 @@ fun BillingScreen(vm: PosViewModel) {
             dietMatched.filter { m ->
                 (q.isNotEmpty() || selectedCat == "ALL" || selectedCat == "SHOW_MORE" || m.categoryId == selectedCat) &&
                     (q.isEmpty() || m.name.lowercase().contains(q) || (catNames[m.categoryId] ?: "").contains(q) || m.subCategory.lowercase().contains(q))
-            }
+            }.sortedByDescending { it.id in selectedMenuIds }
         }
     }
 
@@ -183,12 +187,18 @@ fun BillingScreen(vm: PosViewModel) {
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     border = BorderStroke(1.dp, BmColors.Gold)
                                 ) { Text("↓ Bill", color = BmColors.Gold, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                                if (space?.type != "parcel" && linkedSpaceIds.size < 2) {
+                                if (linkedSpaceIds.size < 2) {
                                     OutlinedButton(
                                         onClick = { showMoveDlg = true },
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                        border = BorderStroke(1.dp, BmColors.GoldBorder)
-                                    ) { Text("Move", color = BmColors.TextPrimary, fontSize = 10.5.sp, maxLines = 1, softWrap = false) }
+                                        border = BorderStroke(1.dp, if (space?.type == "parcel") BmColors.Info else BmColors.GoldBorder)
+                                    ) {
+                                        Text(
+                                            if (space?.type == "parcel") "Move → Table" else "Move",
+                                            color = if (space?.type == "parcel") BmColors.Info else BmColors.TextPrimary,
+                                            fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false
+                                        )
+                                    }
                                 }
                                 OutlinedButton(
                                     onClick = { showCancelConfirm = true },
@@ -215,6 +225,69 @@ fun BillingScreen(vm: PosViewModel) {
                                         Text("$lbl ₹$amt", color = BmColors.GoldBright, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                                     }
                                 }
+                            }
+                        }
+
+                        if (space?.type == "parcel") {
+                            val isPaidParcel = curPaymentStatus == "paid"
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Parcel:", color = BmColors.Info, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Surface(
+                                    color = if (isPaidParcel) BmColors.Ok else BmColors.BgDeep,
+                                    border = BorderStroke(1.2.dp, if (isPaidParcel) BmColors.Ok else BmColors.GoldBorder),
+                                    shape = RoundedCornerShape(7.dp),
+                                    modifier = Modifier.weight(1f).clickable { vm.setDraftPaymentStatus("paid") }
+                                ) {
+                                    Text(
+                                        "✓ Paid Parcel",
+                                        color = if (isPaidParcel) BmColors.TextDark else BmColors.Ok,
+                                        fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold,
+                                        textAlign = TextAlign.Center, maxLines = 1, softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp)
+                                    )
+                                }
+                                Surface(
+                                    color = if (!isPaidParcel) BmColors.Warn else BmColors.BgDeep,
+                                    border = BorderStroke(1.2.dp, if (!isPaidParcel) BmColors.Warn else BmColors.GoldBorder),
+                                    shape = RoundedCornerShape(7.dp),
+                                    modifier = Modifier.weight(1f).clickable { vm.setDraftPaymentStatus("cod") }
+                                ) {
+                                    Text(
+                                        "Pay on Delivery",
+                                        color = if (!isPaidParcel) BmColors.TextDark else BmColors.Warn,
+                                        fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold,
+                                        textAlign = TextAlign.Center, maxLines = 1, softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = custName,
+                                    onValueChange = { vm.setCustName(it) },
+                                    label = { Text("Customer Name", fontSize = 10.5.sp) },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                    colors = bmFieldColors()
+                                )
+                                OutlinedTextField(
+                                    value = custPhone,
+                                    onValueChange = { vm.setCustPhone(it) },
+                                    label = { Text("Mobile No.", fontSize = 10.5.sp) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                    colors = bmFieldColors()
+                                )
                             }
                         }
                     }
@@ -439,15 +512,28 @@ fun BillingScreen(vm: PosViewModel) {
                                             ) {
                                                 Text("−", color = BmColors.TextDark, fontSize = 19.sp, fontWeight = FontWeight.Black)
                                             }
-                                            Text(
-                                                qty.toString(),
-                                                color = BmColors.TextDark,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Black,
-                                                textAlign = TextAlign.Center,
-                                                modifier = Modifier.defaultMinSize(minWidth = 24.dp).padding(horizontal = 2.dp),
-                                                maxLines = 1
-                                            )
+                                            Box(
+                                                Modifier
+                                                    .defaultMinSize(minWidth = 30.dp)
+                                                    .fillMaxHeight()
+                                                    .clickable {
+                                                        val vTag = if (v.label.isNotBlank() && v.label != "Regular") " (${v.label})" else ""
+                                                        manualQtyTarget = Triple("${m.name}$vTag", qty) { newQ ->
+                                                            vm.setItemVariantQty(m, v, newQ)
+                                                        }
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    qty.toString(),
+                                                    color = BmColors.TextDark,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    textAlign = TextAlign.Center,
+                                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                                    maxLines = 1
+                                                )
+                                            }
                                             Box(
                                                 Modifier.width(34.dp).fillMaxHeight().clickable { vm.adjustItemVariant(m, v, +1) },
                                                 contentAlignment = Alignment.Center
@@ -509,25 +595,14 @@ fun BillingScreen(vm: PosViewModel) {
                             colors = bmFieldColors()
                         )
 
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = custName,
-                                onValueChange = { vm.setCustName(it) },
-                                label = { Text("Guest / Group Name") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1.4f),
-                                colors = bmFieldColors()
-                            )
-                            OutlinedTextField(
-                                value = guests.toString(),
-                                onValueChange = { vm.setGuests(it.toIntOrNull() ?: 1) },
-                                label = { Text("Pax") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true,
-                                modifier = Modifier.weight(0.6f),
-                                colors = bmFieldColors()
-                            )
-                        }
+                        OutlinedTextField(
+                            value = custName,
+                            onValueChange = { vm.setCustName(it) },
+                            label = { Text("Guest / Group Name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = bmFieldColors()
+                        )
 
                         HorizontalDivider(color = BmColors.GoldBorder)
 
@@ -537,24 +612,46 @@ fun BillingScreen(vm: PosViewModel) {
                             draftItems.forEach { line ->
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(
-                                            "${line.quantity}× ${line.name}" + if (line.variantLabel != "Regular") " (${line.variantLabel})" else "",
-                                            color = BmColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Surface(
+                                                color = BmColors.GoldSoft,
+                                                border = BorderStroke(1.dp, BmColors.GoldBorderStrong),
+                                                shape = RoundedCornerShape(5.dp),
+                                                modifier = Modifier.clickable {
+                                                    manualQtyTarget = Triple(line.name, line.quantity) { newQ ->
+                                                        vm.setLineItemQty(line.lineId, newQ)
+                                                    }
+                                                }
+                                            ) {
+                                                Text(
+                                                    "${line.quantity}×",
+                                                    color = BmColors.GoldBright, fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            Text(
+                                                line.name + if (line.variantLabel != "Regular") " (${line.variantLabel})" else "",
+                                                color = BmColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                         if (line.sentToKitchenQty < line.quantity && line.menuItemId != "cabin-fee") {
                                             Text("NEW ${line.quantity - line.sentToKitchenQty} (unsent KOT)", color = BmColors.Warn, fontSize = 10.sp)
                                         }
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(BillingCalc.inr(line.unitPrice * line.quantity), color = BmColors.GoldBright, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                        if (line.menuItemId.startsWith("custom-bev-")) {
-                                            Text(
-                                                "✕", color = BmColors.Danger, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.clickable {
-                                                    val m = MenuItem(line.menuItemId, "cat-beverages", line.name, "", "veg", true, listOf(MenuVariant(line.lineId, line.variantLabel, line.unitPrice)))
-                                                    vm.adjustItemVariant(m, m.variants.first(), -1)
-                                                }.padding(horizontal = 4.dp)
-                                            )
+                                        Surface(
+                                            color = BmColors.BgDeep,
+                                            border = BorderStroke(1.dp, BmColors.Danger.copy(alpha = 0.75f)),
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clickable { vm.setLineItemQty(line.lineId, line.quantity - 1) }
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text("−", color = BmColors.Danger, fontSize = 18.sp, fontWeight = FontWeight.Black)
+                                            }
                                         }
                                     }
                                 }
@@ -627,11 +724,11 @@ fun BillingScreen(vm: PosViewModel) {
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2B6CB0), contentColor = Color.White)
                             ) { Text("Show QR", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                             OutlinedButton(
-                                onClick = { showCustomDrink = true },
+                                onClick = { vm.printEstimateWithQr() },
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-                                border = BorderStroke(1.dp, BmColors.Info)
-                            ) { Text("+ Custom Drink", color = BmColors.Info, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                                border = BorderStroke(1.dp, BmColors.Gold)
+                            ) { Text("Print Bill + QR", color = BmColors.Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                         }
 
                         OutlinedButton(
@@ -727,6 +824,18 @@ fun BillingScreen(vm: PosViewModel) {
         )
     }
 
+    manualQtyTarget?.let { (label, curQty, onSet) ->
+        ManualQtyDialog(
+            itemName = label,
+            currentQty = curQty,
+            onDismiss = { manualQtyTarget = null },
+            onConfirm = { newQ ->
+                onSet(newQ)
+                manualQtyTarget = null
+            }
+        )
+    }
+
     if (showMoveDlg) {
         val options = db.spaces.filter { s ->
             s.id != curSpaceId && (
@@ -755,6 +864,60 @@ fun BillingScreen(vm: PosViewModel) {
             dismissButton = { TextButton(onClick = { showMoveDlg = false }) { Text("Close", color = BmColors.Gold) } }
         )
     }
+}
+
+@Composable
+fun ManualQtyDialog(
+    itemName: String,
+    currentQty: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit
+) {
+    var qtyText by remember(currentQty) { mutableStateOf(currentQty.toString()) }
+    val parsed = qtyText.trim().toIntOrNull()
+    val valid = parsed != null && parsed in 0..999
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = BmColors.BgCard,
+        title = { Text("Enter Quantity", color = BmColors.Gold, fontFamily = FontFamily.Serif, fontSize = 19.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(itemName, color = BmColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                OutlinedTextField(
+                    value = qtyText,
+                    onValueChange = { if (it.length <= 3 && it.all(Char::isDigit)) qtyText = it },
+                    label = { Text("Quantity (0–999)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = bmFieldColors()
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(1, 2, 5, 10, 20).forEach { q ->
+                        Surface(
+                            color = BmColors.GoldSoft,
+                            border = BorderStroke(1.dp, BmColors.GoldBorder),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.weight(1f).clickable { qtyText = q.toString() }
+                        ) {
+                            Text(q.toString(), color = BmColors.GoldBright, fontWeight = FontWeight.Bold, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 6.dp))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { if (parsed != null && parsed in 0..999) onConfirm(parsed) },
+                enabled = valid,
+                colors = ButtonDefaults.buttonColors(containerColor = BmColors.Gold, contentColor = BmColors.TextDark)
+            ) { Text(if (parsed == 0) "Remove" else "Set Qty", fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = BmColors.TextSecondary) }
+        }
+    )
 }
 
 @Composable

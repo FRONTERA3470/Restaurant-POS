@@ -71,7 +71,6 @@
           <div class="cust-row">
             <input id="custPhone" type="tel" placeholder="Mobile (Opt)" />
             <input id="custName" type="text" placeholder="Guest Name" />
-            <input id="custGuests" type="number" min="1" max="50" value="2" title="Pax" class="pax-input" />
           </div>
 
           <div id="cartLines" class="cart-lines"></div>
@@ -88,9 +87,10 @@
             <button id="saveOrderBtn" class="btn">Save Order</button>
             <button id="printKotBtn" class="btn btn-outline-gold">Print KOT</button>
             <button id="printEstBtn" class="btn">Print Bill</button>
+            <button id="printEstQrBtn" class="btn btn-gold-soft">Print Bill + QR</button>
             <button id="previewEstBtn" class="btn">58mm Preview</button>
             <button id="showQrBtn" class="btn btn-info">Show QR</button>
-            <button id="moveOrderBtn" class="btn">Move Table</button>
+            <button id="moveOrderBtn" class="btn" style="grid-column:span 2">Move Table</button>
           </div>
           <button id="runningBillBtn" class="btn btn-running btn-block" title="Adds order directly as (Running) without printing KOT">● Add as (Running)</button>
           <div class="small muted center" style="font-size:10.5px;margin:-4px 0 2px">Saves items as <strong>(Running)</strong> without printing KOT</div>
@@ -312,6 +312,6 @@
   </dialog>
 
   <script src="/js/qrcode.js"></script>
-  <script src="/js/master.js?v=37"></script>
+  <script src="/js/master.js?v=38"></script>
 </body>
 </html>

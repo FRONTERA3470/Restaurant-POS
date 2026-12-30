@@ -258,8 +258,10 @@ fun CabinsScreen(vm: PosViewModel) {
 @Composable
 fun LedgerScreen(vm: PosViewModel) {
     val db by vm.db.collectAsState()
+    var scope by remember { mutableStateOf("month") } // "all" | "month" | "date"
     var monthYm by remember { mutableStateOf(IstTime.currentYm()) }
     var selectedDate by remember { mutableStateOf("") }
+    var showMonthPicker by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf("all") }
     var staffFilter by remember { mutableStateOf("all") }
@@ -269,14 +271,24 @@ fun LedgerScreen(vm: PosViewModel) {
 
     val monthLabel = remember(monthYm) { IstTime.ymLabel(monthYm) }
     val monthDayCount = remember(monthYm) { IstTime.daysInMonthIso(monthYm).size }
+    val last5Days = remember { IstTime.lastDaysIso(5) }
     val staffList = remember(db.bills) {
         db.bills.map { it.staffName }.filter { it.isNotBlank() }.distinct().sorted()
     }
-    val (summaries, rows, closingTotal) = remember(db.bills, monthYm, selectedDate, search, mode, staffFilter, sortAsc) {
-        vm.buildLedger(monthYm = monthYm, selectedDate = selectedDate, mode = mode, staffFilter = staffFilter, query = search, asc = sortAsc)
+    val allBillsCount = db.bills.size
+    val allBillsNet = remember(db.bills) { db.bills.filter { it.status == "paid" }.sumOf { it.grandTotal } }
+    val monthBills = remember(db.bills, monthYm) { db.bills.filter { IstTime.dateIso(it.settledAtMs).startsWith("$monthYm-") } }
+    val monthBillsNet = remember(monthBills) { monthBills.filter { it.status == "paid" }.sumOf { it.grandTotal } }
+    val (_, rows, closingTotal) = remember(db.bills, scope, monthYm, selectedDate, search, mode, staffFilter, sortAsc) {
+        vm.buildLedger(
+            monthYm = if (scope == "all") "ALL" else monthYm,
+            selectedDate = if (scope == "date") selectedDate else "",
+            mode = mode,
+            staffFilter = staffFilter,
+            query = search,
+            asc = sortAsc
+        )
     }
-    val allSum = summaries.sumOf { it.netTotal }
-    val allCount = summaries.sumOf { it.totalBills }
     val paidRows = rows.filter { it.bill.status == "paid" }
     val cashTotal = paidRows.sumOf { it.cashAmt }
     val upiTotal = paidRows.sumOf { it.upiAmt }
@@ -291,50 +303,40 @@ fun LedgerScreen(vm: PosViewModel) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Monthly Bill Ledger", color = BmColors.Gold, fontFamily = FontFamily.Serif, fontSize = 21.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("$monthLabel ($monthDayCount days) · bill #, staff & phone", color = BmColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Bill Ledger", color = BmColors.Gold, fontFamily = FontFamily.Serif, fontSize = 21.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                when (scope) {
+                                    "all" -> "All Time · $allBillsCount bills"
+                                    "date" -> "$selectedDate · bill #, staff & phone"
+                                    else -> "$monthLabel ($monthDayCount days) · bill #, staff & phone"
+                                },
+                                color = BmColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Button(
-                            onClick = { vm.shareLedgerCsv(monthYm, selectedDate) },
+                            onClick = { vm.shareLedgerCsv(if (scope == "all") IstTime.currentYm() else monthYm, if (scope == "date") selectedDate else "") },
                             colors = ButtonDefaults.buttonColors(containerColor = BmColors.Gold, contentColor = BmColors.TextDark),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier.height(38.dp)
                         ) { Text("Share CSV", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                     }
 
-                    // Exact calendar month switcher (Jan=31, Feb=28/29, Apr=30, etc.)
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = { monthYm = IstTime.shiftYm(monthYm, -1); selectedDate = "" },
-                            border = BorderStroke(1.dp, BmColors.GoldBorder),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            modifier = Modifier.height(36.dp)
-                        ) { Text("‹ Prev", color = BmColors.Gold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                        Text(
-                            "$monthLabel ($monthDayCount d)",
-                            color = BmColors.GoldBright,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        OutlinedButton(
-                            onClick = { monthYm = IstTime.shiftYm(monthYm, 1); selectedDate = "" },
-                            border = BorderStroke(1.dp, BmColors.GoldBorder),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            modifier = Modifier.height(36.dp)
-                        ) { Text("Next ›", color = BmColors.Gold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                    }
-
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        DayChip("All $monthDayCount Days", "$allCount bills", BillingCalc.inr(allSum), selectedDate == "") { selectedDate = "" }
-                        summaries.forEach { d ->
-                            val rng = if (d.totalBills > 0) "#${d.firstBill.removePrefix("INV-")}-${d.lastBill.removePrefix("INV-")}" else d.weekday
-                            DayChip(d.label, rng, BillingCalc.inr(d.netTotal), selectedDate == d.date) { selectedDate = d.date }
+                        DayChip("ALL", "$allBillsCount bills", BillingCalc.inr(allBillsNet), scope == "all") {
+                            scope = "all"
+                            selectedDate = ""
+                        }
+                        DayChip("$monthLabel ▾", "${monthBills.size} bills", BillingCalc.inr(monthBillsNet), scope == "month") {
+                            showMonthPicker = true
+                        }
+                        last5Days.forEach { (iso, lbl, wd) ->
+                            val dbills = db.bills.filter { IstTime.dateIso(it.settledAtMs) == iso }
+                            val dNet = dbills.filter { it.status == "paid" }.sumOf { it.grandTotal }
+                            val sub = if (dbills.isNotEmpty()) "${dbills.size} bills · $wd" else wd
+                            DayChip(lbl, sub, BillingCalc.inr(dNet), scope == "date" && selectedDate == iso) {
+                                scope = "date"
+                                selectedDate = iso
+                            }
                         }
                     }
 
@@ -458,6 +460,85 @@ fun LedgerScreen(vm: PosViewModel) {
                 }
             }
         }
+    }
+
+    if (showMonthPicker) {
+        val monthNames = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+        var pickYear by remember(monthYm) { mutableStateOf(monthYm.take(4).toIntOrNull() ?: 2026) }
+        var pickMonth by remember(monthYm) { mutableStateOf(monthYm.drop(5).take(2).toIntOrNull() ?: 1) }
+
+        AlertDialog(
+            onDismissRequest = { showMonthPicker = false },
+            containerColor = BmColors.BgCard,
+            title = { Text("Select Month & Year", color = BmColors.Gold, fontFamily = FontFamily.Serif, fontSize = 20.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(
+                            onClick = { pickYear -= 1 },
+                            border = BorderStroke(1.dp, BmColors.GoldBorder),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.height(34.dp)
+                        ) { Text("‹ ${pickYear - 1}", color = BmColors.Gold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
+                        Text(pickYear.toString(), color = BmColors.GoldBright, fontFamily = FontFamily.Serif, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        OutlinedButton(
+                            onClick = { pickYear += 1 },
+                            border = BorderStroke(1.dp, BmColors.GoldBorder),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.height(34.dp)
+                        ) { Text("${pickYear + 1} ›", color = BmColors.Gold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        monthNames.chunked(3).forEachIndexed { rowIdx, rowMonths ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                rowMonths.forEachIndexed { colIdx, mn ->
+                                    val mNum = rowIdx * 3 + colIdx + 1
+                                    val sel = mNum == pickMonth
+                                    Surface(
+                                        color = if (sel) BmColors.Gold else BmColors.BgDeep,
+                                        border = BorderStroke(1.dp, if (sel) BmColors.Gold else BmColors.GoldBorder),
+                                        shape = RoundedCornerShape(7.dp),
+                                        modifier = Modifier.weight(1f).clickable { pickMonth = mNum }
+                                    ) {
+                                        Text(
+                                            mn,
+                                            color = if (sel) BmColors.TextDark else BmColors.TextPrimary,
+                                            fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            monthYm = IstTime.currentYm()
+                            selectedDate = ""
+                            scope = "month"
+                            showMonthPicker = false
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.dp, BmColors.Info)
+                    ) { Text("Current Month", color = BmColors.Info, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        monthYm = String.format(java.util.Locale.US, "%04d-%02d", pickYear, pickMonth)
+                        selectedDate = ""
+                        scope = "month"
+                        showMonthPicker = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BmColors.Gold, contentColor = BmColors.TextDark)
+                ) { Text("Show ${monthNames[pickMonth - 1]} $pickYear", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMonthPicker = false }) { Text("Cancel", color = BmColors.TextSecondary) }
+            }
+        )
     }
 
     cancelTarget?.let { b ->

@@ -87,10 +87,23 @@ public static class EscPosPrinter
         return new PrinterHardwareInfo(printers, comPorts, recPrinter, recCom);
     }
 
+    public static string? BuildUpiUri(RestaurantSettings settings, decimal amount, string refNote)
+    {
+        var upiId = (settings.UpiId ?? "").Trim();
+        if (string.IsNullOrEmpty(upiId) || !upiId.Contains('@') || amount <= 0) return null;
+        var payee = Sanitize(string.IsNullOrWhiteSpace(settings.UpiPayeeName) ? settings.Name : settings.UpiPayeeName).Trim();
+        if (string.IsNullOrEmpty(payee)) payee = "Restaurant";
+        var note = Sanitize(refNote ?? "").Trim();
+        if (note.Length > 40) note = note[..40];
+        var amtStr = amount.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+        return $"upi://pay?pa={upiId}&pn={Uri.EscapeDataString(payee)}&am={amtStr}&cu=INR&tn={Uri.EscapeDataString(note)}";
+    }
+
     public static (byte[] RawBytes, string PreviewText) BuildBillSlip(
         BillRecord bill,
         RestaurantSettings settings,
-        bool isProforma = false)
+        bool isProforma = false,
+        bool includeQr = false)
     {
         var width = Math.Clamp(settings.Printer.LineWidth, 28, 48);
         var buf = new EscPosBuilder(width);
@@ -113,7 +126,7 @@ public static class EscPosPrinter
 
         buf.Pair($"Bill: {bill.InvoiceNo}", $"Tkn: #{bill.TokenNumber}");
         buf.Pair($"Date: {ist:dd-MM-yy}", $"{ist:hh:mm tt}");
-        buf.Pair($"Area: {Sanitize(bill.SpaceName)}", bill.OrderType == "parcel" ? "PARCEL" : (bill.OrderType == "token" ? "PREPAID" : $"Pax: {bill.Guests}"));
+        buf.Pair($"Area: {Sanitize(bill.SpaceName)}", bill.OrderType == "parcel" ? "PARCEL" : (bill.OrderType == "token" ? "PREPAID" : ""));
         if (!string.IsNullOrWhiteSpace(bill.CustomerName) || !string.IsNullOrWhiteSpace(bill.CustomerPhone))
         {
             var cust = Sanitize(string.Join(" ", new[] { bill.CustomerName, bill.CustomerPhone }.Where(s => !string.IsNullOrWhiteSpace(s)))).Trim();
@@ -168,6 +181,19 @@ public static class EscPosPrinter
             buf.Rule('-');
         }
 
+        if (includeQr && bill.GrandTotal > 0)
+        {
+            var upiUri = BuildUpiUri(settings, bill.GrandTotal, bill.InvoiceNo);
+            if (!string.IsNullOrEmpty(upiUri))
+            {
+                buf.Rule('-').AlignCenter().Bold(true);
+                buf.Line("SCAN TO PAY (UPI)");
+                buf.Bold(false);
+                buf.QrCode(upiUri, $"Rs.{bill.GrandTotal:0.00}");
+                buf.Line(Sanitize(settings.UpiId));
+            }
+        }
+
         buf.AlignCenter();
         foreach (var line in (settings.ReceiptFooter ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries))
             buf.Line(Sanitize(line.Trim()));
@@ -182,7 +208,7 @@ public static class EscPosPrinter
         return (buf.ToBytes(), buf.ToPreview());
     }
 
-    public static (byte[] RawBytes, string PreviewText) BuildProformaFromOrder(OrderRecord order, RestaurantSettings settings)
+    public static (byte[] RawBytes, string PreviewText) BuildProformaFromOrder(OrderRecord order, RestaurantSettings settings, bool includeQr = false)
     {
         var t = BillingCalculator.Compute(order.Items, order.DiscountValue, order.DiscountType, order.ApplyGst, settings);
         var temp = new BillRecord
@@ -213,10 +239,10 @@ public static class EscPosPrinter
             Status = "estimate",
             SettledAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
         };
-        return BuildBillSlip(temp, settings, isProforma: true);
+        return BuildBillSlip(temp, settings, isProforma: true, includeQr: includeQr);
     }
 
-    /// <summary>Minimal Prepaid Token — NO hotel name, normal 1:1 height.</summary>
+    /// <summary>Prepaid Token with restaurant name header, normal 1:1 height.</summary>
     public static (byte[] RawBytes, string PreviewText) BuildPrepaidTokenSlip(
         int tokenNumber,
         List<OrderLineItem> items,
@@ -230,6 +256,8 @@ public static class EscPosPrinter
         var ist = ToIstMs(orderTimeMs);
 
         buf.Init().AlignCenter().Bold(true);
+        if (!string.IsNullOrWhiteSpace(settings.Name))
+            buf.Line(Sanitize(settings.Name).ToUpperInvariant());
         buf.Line($"TOKEN #{tokenNumber} (PREPAID)");
         buf.Bold(false).Rule('-').AlignLeft();
 
@@ -525,6 +553,25 @@ public static class EscPosPrinter
         public EscPosBuilder AlignCenter() { _align = 1; _bytes.AddRange(new byte[] { 0x1B, 0x61, 0x01 }); return this; }
         public EscPosBuilder Bold(bool on) { _bytes.AddRange(new byte[] { 0x1B, 0x45, (byte)(on ? 1 : 0) }); return this; }
         public EscPosBuilder boldOff() => Bold(false);
+
+        /// <summary>Standard ESC/POS GS ( k QR code (model 2, module size 6, ECC M).</summary>
+        public EscPosBuilder QrCode(string data, string amountLabel)
+        {
+            var payload = Encoding.UTF8.GetBytes(data);
+            int storeLen = payload.Length + 3;
+            byte pL = (byte)(storeLen & 0xFF);
+            byte pH = (byte)((storeLen >> 8) & 0xFF);
+            _bytes.AddRange(new byte[] { 0x1D, 0x28, 0x6B, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00 });
+            _bytes.AddRange(new byte[] { 0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x43, 0x06 });
+            _bytes.AddRange(new byte[] { 0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x45, 0x31 });
+            _bytes.AddRange(new byte[] { 0x1D, 0x28, 0x6B, pL, pH, 0x31, 0x50, 0x30 });
+            _bytes.AddRange(payload);
+            _bytes.AddRange(new byte[] { 0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x51, 0x30 });
+            _bytes.Add(0x0A);
+            _preview.AppendLine("       [  UPI QR CODE  ]");
+            _preview.AppendLine($"       [  {amountLabel}  ]");
+            return this;
+        }
 
         public EscPosBuilder Rule(char ch)
         {
